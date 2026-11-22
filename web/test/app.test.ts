@@ -1297,6 +1297,24 @@ test("BootError: index.html wires the dedicated boot-error screen (role=alert + 
   assert.match(html, /x-show="loadError && !board && !bootError( && !projectForbidden)?"/);
 });
 
+test("First-run landing: index.html wires the sign-in landing + branded empty state", () => {
+  const html = fs.readFileSync(path.resolve(__dirname, "../index.html"), "utf-8");
+  // Sign-in landing: visible ONLY when the boot failure was a 401, and it hides the
+  // board shell (header + main) behind it.
+  assert.match(html, /x-show="bootError && bootAuthRequired"[^>]*data-testid="landing-auth"/);
+  assert.match(html, /<header x-show="!\(bootError && bootAuthRequired\)" x-cloak/);
+  assert.match(html, /x-show="!fullPageOpen && !\(bootError && bootAuthRequired\)"/);
+  // Its two buttons open the EXISTING auth modal on the matching tab.
+  assert.match(html, /data-testid="landing-auth-signin-btn"[^>]*@click="openAuthModal\('login'\)"/);
+  assert.match(html, /data-testid="landing-auth-token-btn"[^>]*@click="openAuthModal\('token'\)"/);
+  // The generic Retry screen is superseded (not stacked) when the failure was a 401.
+  assert.match(html, /x-show="bootError && !bootAuthRequired"[^>]*data-testid="boot-error"/);
+  // Branded zero-projects first-run state: same gate as before + the CTA that opens
+  // the EXISTING new-project bar.
+  assert.match(html, /x-show="projects\.length === 0 && !loadError"[^>]*data-testid="landing-empty"/);
+  assert.match(html, /data-testid="landing-empty-create-btn"[^>]*@click="openNewProject\(\)"/);
+});
+
 test("Boot: failed loadProjects keeps stored selection and offers retry, not New Project", async () => {
   safeStorage.setItem("ravn.project", "proj-stored");
   const origListProjects = api.listProjects;
@@ -1318,6 +1336,7 @@ test("Boot: failed loadProjects keeps stored selection and offers retry, not New
     assert.equal(safeStorage.getItem("ravn.project"), "proj-stored", "AC1: localStorage is never overwritten on failure");
     // AC2 — a dedicated retry screen, NOT the New Project bar.
     assert.equal(app.bootError, true, "boot-error state for the dedicated retry screen");
+    assert.equal(app.bootAuthRequired, false, "a non-401 boot failure keeps the generic Retry screen (no landing)");
     assert.equal(app.showNewProject, false, "AC2: New Project bar must not open on a failed fetch");
     assert.equal(boardFetches, 0, "no board load before projects recovered");
 
@@ -1368,6 +1387,48 @@ test("Boot: genuinely empty server on a successful load still opens New Project"
     assert.equal(safeStorage.getItem("ravn.project"), "proj-gone", "empty success writes nothing (unchanged)");
   } finally {
     (api as any).listProjects = origListProjects;
+    safeStorage.removeItem("ravn.project");
+  }
+});
+
+test("Boot: a 401 boot failure flags the sign-in landing, and recovery clears it", async () => {
+  safeStorage.setItem("ravn.project", "proj-stored");
+  const origListProjects = api.listProjects;
+  const origGetBoard = api.getBoard;
+  let boardFetches = 0;
+  try {
+    (api as any).listProjects = async () => { throw new ApiError(401, { error: "unauthorized" }); };
+    (api as any).getBoard = async (pid: string) => { boardFetches++; return emptyBoard(pid); };
+
+    const app = ravnApp() as any;
+    assert.equal(app.bootAuthRequired, false, "the flag starts false on a fresh root");
+    app.polling = false; // unit env: never start the 15s interval timer
+    await app.init();
+
+    // State A — the boot failure was a 401: BOTH flags are set so the template
+    // renders the branded sign-in landing in place of the generic Retry screen.
+    assert.equal(app.bootError, true, "boot-error state is set on the failed fetch");
+    assert.equal(app.bootAuthRequired, true, "a 401 classifies the boot as auth-required (landing)");
+    assert.equal(app.showNewProject, false, "the New Project bar must not open on a failed fetch");
+    assert.equal(boardFetches, 0, "no board load before projects recovered");
+    // The existing 401 flow still auto-opens the auth modal behind the landing.
+    assert.equal(app.showAuthModal, true, "the boot-401 auto-open of the auth modal is preserved");
+
+    // Recovery: retryBoot() with a successful load clears BOTH flags (the
+    // success path in modules/projects.ts resets bootAuthRequired; bootstrap
+    // clears bootError) and runs the normal continuation.
+    (api as any).listProjects = async () => ({
+      projects: [{ id: "proj-stored", name: "Stored", task_counts: { todo: 0, doing: 0, done: 0 } }],
+    });
+    await app.retryBoot();
+    assert.equal(app.bootError, false, "boot-error state clears on recovery");
+    assert.equal(app.bootAuthRequired, false, "a successful load clears the auth-required flag");
+    assert.ok(app.board, "board loaded through the success continuation");
+    assert.equal(boardFetches, 1);
+    assert.equal(app.selectedProjectId, "proj-stored", "stored selection preserved across the recovery");
+  } finally {
+    (api as any).listProjects = origListProjects;
+    (api as any).getBoard = origGetBoard;
     safeStorage.removeItem("ravn.project");
   }
 });

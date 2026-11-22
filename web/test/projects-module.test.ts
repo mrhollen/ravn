@@ -57,6 +57,7 @@ function makeHarness(rootState?: Record<string, any>): Harness {
     newProject: { name: "", description: "" },
     projectBusy: false,
     showNewProject: false,
+    bootAuthRequired: false,
     ...rootState,
   };
   const calls: string[] = [];
@@ -86,6 +87,9 @@ function makeHarness(rootState?: Record<string, any>): Harness {
     },
     setShowNewProject: (b) => {
       s.showNewProject = b;
+    },
+    setBootAuthRequired: (v) => {
+      s.bootAuthRequired = v;
     },
     actor: () => ({ name: "tester", type: "human" }),
     openAuthModal: () => calls.push("openAuthModal"),
@@ -213,6 +217,7 @@ test("401 on the open-list fetch opens the auth modal (non-silent sets the error
   );
   assert.ok(h.calls.includes("openAuthModal"));
   assert.notEqual(h.s.loadError, "");
+  assert.equal(h.s.bootAuthRequired, true, "a 401 boot failure flags the sign-in landing");
 });
 
 test("silent 401 still opens the auth modal but does not touch loadError", async () => {
@@ -226,6 +231,72 @@ test("silent 401 still opens the auth modal but does not touch loadError", async
   );
   assert.ok(h.calls.includes("openAuthModal"));
   assert.equal(h.s.loadError, "");
+  // The flag is set unconditionally at the classification point; it only RENDERS
+  // behind bootError (set on the boot path), so a mid-session silent 401 cannot
+  // hide the board shell.
+  assert.equal(h.s.bootAuthRequired, true);
+});
+
+test("5xx on the open-list fetch leaves bootAuthRequired false (Retry path intact)", async () => {
+  const h = makeHarness();
+  await withFetch(
+    captureFetch([], (url) => {
+      if (url.includes("archived=true")) return listBody([]);
+      return jsonResp(500, { message: "server exploded" });
+    }),
+    () => h.mod.loadProjects(),
+  );
+  assert.equal(h.s.bootAuthRequired, false, "a non-401 failure must keep the generic Retry screen");
+  assert.notEqual(h.s.loadError, "");
+});
+
+test("network TypeError on the open-list fetch leaves bootAuthRequired false", async () => {
+  const h = makeHarness();
+  await withFetch(
+    captureFetch([], (url) => {
+      if (url.includes("archived=true")) return listBody([]);
+      throw new TypeError("fetch failed");
+    }),
+    () => h.mod.loadProjects(),
+  );
+  assert.equal(h.s.bootAuthRequired, false, "a network failure is transient, not auth-required");
+});
+
+test("successful load resets a stale bootAuthRequired (recovery after a 401 boot)", async () => {
+  // Boot failed with 401 → the flag is set...
+  const h = makeHarness();
+  await withFetch(
+    captureFetch([], (url) => {
+      if (url.includes("archived=true")) return listBody([]);
+      return jsonResp(401, { error: "unauthorized" });
+    }),
+    () => h.mod.loadProjects(),
+  );
+  assert.equal(h.s.bootAuthRequired, true);
+  // ...then the credential is saved and the retry/reload succeeds → cleared.
+  await withFetch(captureFetch([], (url) => listBody([P1])), () => h.mod.loadProjects());
+  assert.equal(h.s.bootAuthRequired, false, "the sign-in landing must clear on a successful load");
+  assert.deepEqual(h.s.projects, [P1]);
+});
+
+test("a non-401 failure after a 401 clears bootAuthRequired again", async () => {
+  const h = makeHarness();
+  await withFetch(
+    captureFetch([], (url) => {
+      if (url.includes("archived=true")) return listBody([]);
+      return jsonResp(401, { error: "unauthorized" });
+    }),
+    () => h.mod.loadProjects(),
+  );
+  assert.equal(h.s.bootAuthRequired, true);
+  await withFetch(
+    captureFetch([], (url) => {
+      if (url.includes("archived=true")) return listBody([]);
+      return jsonResp(500, { message: "still down" });
+    }),
+    () => h.mod.loadProjects(),
+  );
+  assert.equal(h.s.bootAuthRequired, false, "every non-401 failure reverts to the Retry screen");
 });
 
 // --- loadProjects: in-flight coalescing ----------------------------------------
