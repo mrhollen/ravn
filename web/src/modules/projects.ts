@@ -55,6 +55,13 @@ export interface ProjectsDeps {
   setNewProjectDraft(d: ProjectDraft): void;
   setProjectBusy(b: boolean): void;
   setShowNewProject(b: boolean): void;
+  /** First-run sign-in landing (branded auth-required boot state): classify a
+   *  list-fetch failure as 401/unauthorized vs. everything else. The root sets
+   *  the flag true ONLY on unauthorized and renders the branded sign-in card —
+   *  gated additionally by bootError, so a mid-session silent 401 can never
+   *  hide the board shell. Cleared by every successful load (see
+   *  loadProjectsCore) and by every non-401 failure. */
+  setBootAuthRequired(v: boolean): void;
 
   // -- methods-out: everything the module calls back into the root for -------
   /** The acting identity (the root "actor" concern). */
@@ -129,9 +136,18 @@ export function createProjectsModule(deps: ProjectsDeps): ProjectsModule {
       if (!projectSeq.isFresh(token)) return;
       deps.setProjects(res.projects);
       if (archivedRes) deps.setArchivedProjects(archivedRes.projects);
+      // A recovered load always clears the auth-required landing flag, even
+      // when a failed boot left it set (e.g. the token was saved and boot
+      // resumed through the success continuation).
+      deps.setBootAuthRequired(false);
       if (!silent) deps.setLoadError("");
     } catch (e) {
       if (!silent) deps.setLoadError(errMsg(e));
+      // One deterministic classification point for the first-run sign-in
+      // landing: 401/unauthorized → true (server wants a credential this
+      // visitor has none of); any other failure (5xx, network TypeError) →
+      // false, leaving the generic boot Retry screen untouched.
+      deps.setBootAuthRequired(ApiError.isUnauthorized(e));
       if (ApiError.isUnauthorized(e)) {
         deps.openAuthModal();
       }

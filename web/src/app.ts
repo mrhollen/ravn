@@ -640,6 +640,15 @@ export function ravnApp() {
      *  and stays disabled until the request settles). Same convention as
      *  detailRetrying. */
     bootRetrying: false,
+    /** First-run sign-in landing (branded auth-required boot state): true ONLY
+     *  when the initial projects fetch failed with 401/unauthorized — the
+     *  server requires a credential and this visitor has none. The template
+     *  renders the branded sign-in card IN PLACE of the generic Retry screen
+     *  (gated `bootError && bootAuthRequired`, which also hides the board
+     *  shell). Classification lives in modules/projects.ts loadProjectsCore
+     *  (one point: true on 401, false otherwise); any successful load clears
+     *  it. */
+    bootAuthRequired: false,
 
     /** Request-sequence guards: a response may only apply if no NEWER load was
      *  initiated after it started (see web/src/refresh.ts). Internal-only — not
@@ -691,6 +700,9 @@ export function ravnApp() {
         },
         setShowNewProject: (b) => {
           this.showNewProject = b;
+        },
+        setBootAuthRequired: (v) => {
+          this.bootAuthRequired = v;
         },
         // methods-out
         actor: () => this.actor(),
