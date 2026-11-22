@@ -90,6 +90,29 @@
         </template>
       </div>
 
+      <!-- ================================================== first-run sign-in landing -->
+      <!-- Boot-state driven, NO route: visible ONLY when the initial projects fetch
+           failed with a 401 — the server requires a credential and this visitor has
+           none of (bootAuthRequired, set at the single classification point in
+           modules/projects.ts). While it is up, the board shell (header + main) hides
+           behind it; either button opens the EXISTING auth modal on its matching tab.
+           Saving a token / logging in there resumes boot through the unchanged auth.ts
+           flow, whose success continuation clears both flags. -->
+      <div x-show="bootError && bootAuthRequired" x-cloak data-testid="landing-auth"
+           class="flex flex-1 items-center justify-center p-4">
+        <div role="alert" aria-live="assertive"
+             class="w-full max-w-sm rounded-xl border border-zinc-200 bg-white p-8 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
+          <h1 class="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Rävn</h1>
+          <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">Sign in to your Rävn board.</p>
+          <div class="mt-6 flex flex-col gap-2">
+            <button type="button" data-testid="landing-auth-signin-btn" @click="openAuthModal('login')"
+                    :class="btnClass('primary')">Sign in</button>
+            <button type="button" data-testid="landing-auth-token-btn" @click="openAuthModal('token')"
+                    :class="btnClass('secondary')">Use API token</button>
+          </div>
+        </div>
+      </div>
+
       <!-- ============================================================== top bar -->
        <!-- Mobile: row 1 = [project dropdown (select + attached settings
              gear)][+ New task][hamburger][settings menu trigger] — ONE stable
@@ -103,7 +126,7 @@
              theme/identity/token live in the avatar preferences dropdown at the
              right edge. Project settings live in the gear attached to the
              Projects dropdown. -->
-      <header class="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-zinc-200 bg-white px-3 py-2 shadow-sm sm:px-4 md:gap-x-3 dark:border-zinc-800 dark:bg-zinc-900">
+      <header x-show="!(bootError && bootAuthRequired)" x-cloak class="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-zinc-200 bg-white px-3 py-2 shadow-sm sm:px-4 md:gap-x-3 dark:border-zinc-800 dark:bg-zinc-900">
         <!-- Brand icon: the faceted Rävn mark in the header, paired with an
              sr-only h1 to preserve the page's main heading for screen readers.
              Hidden below sm. -->
@@ -1134,7 +1157,9 @@ DOM-placed after the collapsible strip: on md+ it renders flush
 
       <!-- ============================================================= board -->
       <!-- Hidden while the full-page task view (/tasks/<id>) owns this region. -->
-      <main class="flex-1 overflow-auto p-4" x-show="!fullPageOpen" x-cloak>
+      <!-- Hidden while the full-page task view (/tasks/<id>) owns this region, and
+           behind the first-run sign-in landing (bootError && bootAuthRequired). -->
+      <main class="flex-1 overflow-auto p-4" x-show="!fullPageOpen && !(bootError && bootAuthRequired)" x-cloak>
         <div x-show="!dashboardOpen && !projectsOverviewOpen">
         <!-- duplicate advisory (non-blocking, dismissible) -->
         <div x-show="duplicates.length > 0" x-cloak
@@ -1186,11 +1211,13 @@ DOM-placed after the collapsible strip: on md+ it renders flush
           </div>
         </div>
 
-        <!-- boot error (ticket 01M3MMYP938G972KY8NF7RGMQR): the initial projects
-             fetch failed — a transient glitch, NOT an empty server. The stored
-             selection is preserved as-is; Retry re-runs the load + board/SSE
-             continuation instead of wiping it or opening the New Project bar. -->
-        <div x-show="bootError" x-cloak data-testid="boot-error"
+         <!-- boot error (ticket 01M3MMYP938G972KY8NF7RGMQR): the initial projects
+              fetch failed — a transient glitch, NOT an empty server. The stored
+              selection is preserved as-is; Retry re-runs the load + board/SSE
+              continuation instead of wiping it or opening the New Project bar.
+              Superseded by the first-run sign-in landing when the failure was a
+              401 (bootAuthRequired) — that screen replaces, not stacks on, this one. -->
+         <div x-show="bootError && !bootAuthRequired" x-cloak data-testid="boot-error"
              role="alert"
              aria-live="assertive"
              class="mx-auto mt-16 max-w-md rounded-xl border border-red-200 bg-white p-6 text-center shadow-sm dark:border-red-800 dark:bg-zinc-900">
@@ -1204,14 +1231,21 @@ DOM-placed after the collapsible strip: on md+ it renders flush
           </div>
         </div>
 
-        <!-- no projects at all -->
-        <div x-show="projects.length === 0 && !loadError" x-cloak
-             class="mx-auto mt-16 max-w-md rounded-xl border border-zinc-200 bg-white p-6 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
-           <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">No projects yet.</p>
-           <!-- Empty-body line: ui/empty.ts EMPTY_STATE (flat root entry) — the
-                token carries the full shipped class string. -->
-           <p :class="EMPTY_STATE.text">Agents create work via MCP; create a project here to start the board.</p>
-         </div>
+        <!-- no projects at all — branded first-run state (valid session, zero
+             projects). The CTA opens the EXISTING new-project bar below the
+             header; agents still create work via MCP. -->
+        <div x-show="projects.length === 0 && !loadError" x-cloak data-testid="landing-empty"
+             class="mx-auto mt-16 max-w-md rounded-xl border border-zinc-200 bg-white p-8 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
+          <p aria-hidden="true" class="text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Rävn</p>
+          <p class="mt-3 text-sm font-medium text-zinc-700 dark:text-zinc-300">No projects yet.</p>
+          <!-- Empty-body line: ui/empty.ts EMPTY_STATE (flat root entry) — the
+               token carries the full shipped class string. -->
+          <p :class="EMPTY_STATE.text">Agents create work via MCP; create a project here to start the board.</p>
+          <div class="mt-4 flex justify-center">
+            <button type="button" data-testid="landing-empty-create-btn" @click="openNewProject()"
+                    :class="btnClass('primary')">Create your first project</button>
+          </div>
+        </div>
 
         <!-- Board loading skeleton (ticket 01M3MMVDQYMJQEP3GPB9BZF4HP): shown while
              the board fetch is in flight — selectProject() nulls `board` first, so
