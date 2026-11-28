@@ -48,7 +48,7 @@ func startAdminBackupServer(t *testing.T, token string) (*httptest.Server, strin
 		}
 	}
 
-	srv := httptest.NewServer(newRouter(db, filepath.Join(t.TempDir(), "no-dist"), token, t.TempDir()))
+	srv := httptest.NewServer(newRouter(testRouterConfig(t, filepath.Join(t.TempDir(), "no-dist"), token), &sqlite.DBPool{Writer: db, Reader: db}, nil))
 	t.Cleanup(srv.Close)
 	return srv, base
 }

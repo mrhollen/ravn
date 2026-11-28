@@ -56,12 +56,39 @@ func newTestDBPool(t *testing.T) *sqlite.DBPool {
 	return pool
 }
 
+// testRouterConfig builds the resolved RouterConfig the single wiring entry point
+// (newRouter) takes — mirroring how run() resolves env: token-gated auth mode, the
+// default 24h session TTL, open identity, global scoping (nil) and wildcard CORS.
+// Tests override specific fields (e.g. PublicMetrics, CORSOrigins) as needed.
+func testRouterConfig(t *testing.T, staticDir, token string) httpapi.RouterConfig {
+	t.Helper()
+	authMode, err := httpapi.ResolveAuthMode("", token != "")
+	if err != nil {
+		t.Fatalf("resolve auth mode: %v", err)
+	}
+	sessionTTL, err := httpapi.ParseSessionTTL("")
+	if err != nil {
+		t.Fatalf("parse session ttl: %v", err)
+	}
+	return httpapi.RouterConfig{
+		StaticDir:     staticDir,
+		ArtifactsDir:  t.TempDir(),
+		Token:         token,
+		AuthMode:      authMode,
+		SessionTTL:    sessionTTL,
+		IdentityOpen:  true,
+		CORSOrigins:   []string{"*"},
+		PublicMetrics: false,
+	}
+}
+
 // startTestServer serves the exact router production uses with NO built UI —
 // the graceful-degradation (backend-only) configuration. It runs on an
 // httptest port so tests never collide with anything else.
 func startTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(newRouter(newTestDB(t), filepath.Join(t.TempDir(), "no-such-dist"), "", t.TempDir()))
+	db := newTestDB(t)
+	srv := httptest.NewServer(newRouter(testRouterConfig(t, filepath.Join(t.TempDir(), "no-such-dist"), ""), &sqlite.DBPool{Writer: db, Reader: db}, nil))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -80,7 +107,8 @@ func startStaticTestServer(t *testing.T) *httptest.Server {
 	if err := os.WriteFile(filepath.Join(staticDir, "assets", "app.js"), []byte(appJS), 0o644); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
-	srv := httptest.NewServer(newRouter(newTestDB(t), staticDir, "", t.TempDir()))
+	db := newTestDB(t)
+	srv := httptest.NewServer(newRouter(testRouterConfig(t, staticDir, ""), &sqlite.DBPool{Writer: db, Reader: db}, nil))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -105,7 +133,8 @@ func startStaticTestServerWithCSS(t *testing.T) *httptest.Server {
 			t.Fatalf("write %s: %v", p, err)
 		}
 	}
-	srv := httptest.NewServer(newRouter(newTestDB(t), staticDir, "", t.TempDir()))
+	db := newTestDB(t)
+	srv := httptest.NewServer(newRouter(testRouterConfig(t, staticDir, ""), &sqlite.DBPool{Writer: db, Reader: db}, nil))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -397,7 +426,8 @@ func TestNoStaticDirKeepsPlaceholderRoot(t *testing.T) {
 		"empty":   t.TempDir(), // exists but holds no index.html
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(newRouter(newTestDB(t), dir, "", t.TempDir()))
+			db := newTestDB(t)
+			srv := httptest.NewServer(newRouter(testRouterConfig(t, dir, ""), &sqlite.DBPool{Writer: db, Reader: db}, nil))
 			t.Cleanup(srv.Close)
 
 			code, body := get(t, srv.URL+"/")
@@ -446,7 +476,8 @@ func reqWithAuth(t *testing.T, method, url, authHeader, body string) (int, strin
 
 func TestAuthGatingWithToken(t *testing.T) {
 	const secret = "production-secret-token"
-	srv := httptest.NewServer(newRouter(newTestDB(t), filepath.Join(t.TempDir(), "no-dist"), secret, t.TempDir()))
+	db := newTestDB(t)
+	srv := httptest.NewServer(newRouter(testRouterConfig(t, filepath.Join(t.TempDir(), "no-dist"), secret), &sqlite.DBPool{Writer: db, Reader: db}, nil))
 	t.Cleanup(srv.Close)
 
 	// 1. /healthz is NEVER gated: without auth, with invalid auth, and with valid auth
@@ -503,7 +534,8 @@ func TestAuthGatingWithToken(t *testing.T) {
 }
 
 func TestAuthUnsetLeavesAPIUnauthenticated(t *testing.T) {
-	srv := httptest.NewServer(newRouter(newTestDB(t), filepath.Join(t.TempDir(), "no-dist"), "", t.TempDir()))
+	db := newTestDB(t)
+	srv := httptest.NewServer(newRouter(testRouterConfig(t, filepath.Join(t.TempDir(), "no-dist"), ""), &sqlite.DBPool{Writer: db, Reader: db}, nil))
 	t.Cleanup(srv.Close)
 
 	// GET /api/v1/projects without auth -> 200
@@ -521,7 +553,8 @@ func TestAuthUnsetLeavesAPIUnauthenticated(t *testing.T) {
 }
 
 func TestRouterRealtimeEventsEndToEnd(t *testing.T) {
-	srv := httptest.NewServer(newRouter(newTestDB(t), filepath.Join(t.TempDir(), "no-dist"), "", t.TempDir()))
+	db := newTestDB(t)
+	srv := httptest.NewServer(newRouter(testRouterConfig(t, filepath.Join(t.TempDir(), "no-dist"), ""), &sqlite.DBPool{Writer: db, Reader: db}, nil))
 	t.Cleanup(srv.Close)
 
 	// 1. Create a project
@@ -817,9 +850,12 @@ func TestRootMetricsAuthPosture(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Explicitly clear/set so host environment can never leak into the case.
-			t.Setenv("RAVN_PUBLIC_METRICS", tt.publicEnv)
-			srv := httptest.NewServer(newRouter(newTestDB(t), filepath.Join(t.TempDir(), "no-dist"), tt.token, t.TempDir()))
+			// Host environment never leaks in: the public-metrics flag is set on
+			// the resolved config instead of via env — the builder reads no env now.
+			db := newTestDB(t)
+			cfg := testRouterConfig(t, filepath.Join(t.TempDir(), "no-dist"), tt.token)
+			cfg.PublicMetrics = strings.EqualFold(strings.TrimSpace(tt.publicEnv), "true")
+			srv := httptest.NewServer(newRouter(cfg, &sqlite.DBPool{Writer: db, Reader: db}, nil))
 			t.Cleanup(srv.Close)
 
 			for _, tc := range []struct {
@@ -851,7 +887,7 @@ func TestRootMetricsAuthPosture(t *testing.T) {
 
 func TestMetricsTaskCountsAndActiveClaims(t *testing.T) {
 	db := newTestDB(t)
-	srv := httptest.NewServer(newRouter(db, filepath.Join(t.TempDir(), "no-dist"), "", t.TempDir()))
+	srv := httptest.NewServer(newRouter(testRouterConfig(t, filepath.Join(t.TempDir(), "no-dist"), ""), &sqlite.DBPool{Writer: db, Reader: db}, nil))
 	t.Cleanup(srv.Close)
 
 	// Create a project
@@ -1064,7 +1100,7 @@ func TestHTTPServer_ReadTimeoutSeversSlowBody(t *testing.T) {
 func TestGracefulShutdown_WithActiveSSEStreams(t *testing.T) {
 	db := newTestDB(t)
 	broker := pubsub.NewBroker()
-	router := newRouterWithBroker(db, filepath.Join(t.TempDir(), "no-dist"), "", t.TempDir(), broker)
+	router := newRouter(testRouterConfig(t, filepath.Join(t.TempDir(), "no-dist"), ""), &sqlite.DBPool{Writer: db, Reader: db}, broker)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -1144,7 +1180,9 @@ func TestHTTPServer_SecurityHeadersAndCORS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	router := newRouterWithBrokerAndCORS(db, staticDir, secret, t.TempDir(), pubsub.NewBroker(), "http://localhost:5173")
+	cfg := testRouterConfig(t, staticDir, secret)
+	cfg.CORSOrigins = httpapi.ParseCORSOrigins("http://localhost:5173")
+	router := newRouter(cfg, &sqlite.DBPool{Writer: db, Reader: db}, pubsub.NewBroker())
 	srv := httptest.NewServer(router)
 	defer srv.Close()
 
@@ -1204,7 +1242,7 @@ func TestHealthzAndMetricsResilientToActiveWriteTransaction(t *testing.T) {
 	pool := newTestDBPool(t)
 
 	// Create a router with the dual pool
-	router := newRouterWithPool(pool, filepath.Join(t.TempDir(), "no-dist"), "", t.TempDir())
+	router := newRouter(testRouterConfig(t, filepath.Join(t.TempDir(), "no-dist"), ""), pool, nil)
 	srv := httptest.NewServer(router)
 	defer srv.Close()
 

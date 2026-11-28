@@ -98,15 +98,18 @@ func run(args []string, errW io.Writer) int {
 		Level: lvl,
 	}))
 	slog.SetDefault(logger)
+	// RAVN_PUBLIC_METRICS resolves once here; the startup log line and the
+	// resolved RouterConfig both carry the same value.
+	publicMetrics := env.EnvBool("RAVN_PUBLIC_METRICS")
 	logger.Info("ravn-server starting",
 		"version", version, "addr", *addr, "data", *data, "token_set", *token != "",
-		"public_metrics", env.EnvBool("RAVN_PUBLIC_METRICS"), "static_dir", *static, "artifacts_dir", *artifacts, "log_level", lvl.String(), "cors_origins", *corsOrigins)
+		"public_metrics", publicMetrics, "static_dir", *static, "artifacts_dir", *artifacts, "log_level", lvl.String(), "cors_origins", *corsOrigins)
 
 	// Multi-user auth config (T3): validate RAVN_AUTH + its dependencies up front so a
 	// misconfigured deployment fails fast with one clear line instead of booting into an
 	// inconsistent gate. RAVN_AUTH=token requires a non-empty token; the session TTL and
-	// identity-open knobs must parse. The resolved values are re-derived in
-	// newRouterWithPoolAndCORS (env is the single source of truth, so nothing crosses over).
+	// identity-open knobs must parse. The resolved values are kept in the RouterConfig
+	// below and passed to the router builder — nothing is re-derived inside the wiring.
 	am, err := httpapi.ResolveAuthMode(os.Getenv("RAVN_AUTH"), *token != "")
 	if err != nil {
 		logger.Error("invalid RAVN_AUTH", "err", err)
@@ -116,11 +119,13 @@ func run(args []string, errW io.Writer) int {
 		logger.Error("RAVN_AUTH=token requires a non-empty token (flag -token or env RAVN_TOKEN)")
 		return 1
 	}
-	if _, err := httpapi.ParseSessionTTL(os.Getenv("RAVN_SESSION_TTL")); err != nil {
+	sessionTTL, err := httpapi.ParseSessionTTL(os.Getenv("RAVN_SESSION_TTL"))
+	if err != nil {
 		logger.Error("invalid RAVN_SESSION_TTL", "err", err)
 		return 1
 	}
-	if _, err := httpapi.ParseIdentityOpen(os.Getenv("RAVN_IDENTITY_OPEN")); err != nil {
+	identityOpen, err := httpapi.ParseIdentityOpen(os.Getenv("RAVN_IDENTITY_OPEN"))
+	if err != nil {
 		logger.Error("invalid RAVN_IDENTITY_OPEN", "err", err)
 		return 1
 	}
@@ -140,6 +145,21 @@ func run(args []string, errW io.Writer) int {
 	}
 	if scopingCfg.MembershipScoped && am == httpapi.AuthModeToken {
 		logger.Warn("RAVN_SCOPING=membership with RAVN_AUTH=token: every shared-token request acts as the bypassing OPERATOR, so per-identity scoping is a no-op until identities authenticate via multiuser credentials")
+	}
+
+	// Assemble the RouterConfig once — every validated value the router builder needs.
+	cfg := httpapi.RouterConfig{
+		StaticDir:     *static,
+		ArtifactsDir:  *artifacts,
+		Token:         *token,
+		AuthMode:      am,
+		SessionTTL:    sessionTTL,
+		IdentityOpen:  identityOpen,
+		CORSOrigins:   httpapi.ParseCORSOrigins(*corsOrigins),
+		PublicMetrics: publicMetrics,
+	}
+	if scopingCfg.MembershipScoped {
+		cfg.Scoping = &scopingCfg
 	}
 
 	if err := os.MkdirAll(*artifacts, 0o755); err != nil {
@@ -162,7 +182,7 @@ func run(args []string, errW io.Writer) int {
 	}()
 
 	broker := pubsub.NewBroker()
-	srv := httpapi.NewHTTPServer(*addr, newRouterWithPoolAndCORS(pool, *static, *token, *artifacts, broker, *corsOrigins))
+	srv := httpapi.NewHTTPServer(*addr, newRouter(cfg, pool, broker))
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -193,58 +213,26 @@ func run(args []string, errW io.Writer) int {
 	return 0
 }
 
-// newRouter builds the stdlib ServeMux with Go 1.22 method+wildcard patterns.
-// It composes the shared Clock/IDGenerator/UnitOfWork and every use case,
-// hands them to the HTTP adapter (internal/interface/http), and mounts the
-// /api/v1 routes alongside /healthz and — when staticDir holds a built UI
-// (an index.html) — the static assets at "/" with an SPA fallback. The API
-// and healthz patterns are exact paths, therefore MORE SPECIFIC than the
-// "GET /" catch-all; Go 1.22 mux resolution always prefers the specific one
-// regardless of registration order, so static serving can never shadow them
-// (proved by TestStaticServingDoesNotShadowAPIAndHealthz).
-func newRouter(db *sql.DB, staticDir, token, artifactsDir string) http.Handler {
-	return newRouterWithBroker(db, staticDir, token, artifactsDir, pubsub.NewBroker())
-}
-
-func newRouterWithBroker(db *sql.DB, staticDir, token, artifactsDir string, broker application.EventBroker) http.Handler {
-	corsOrigins := os.Getenv("RAVN_CORS_ORIGINS")
-	if corsOrigins == "" {
-		corsOrigins = "*"
-	}
-	return newRouterWithBrokerAndCORS(db, staticDir, token, artifactsDir, broker, corsOrigins)
-}
-
-func newRouterWithBrokerAndCORS(db *sql.DB, staticDir, token, artifactsDir string, broker application.EventBroker, corsOrigins string) http.Handler {
-	var pool *sqlite.DBPool
-	if db != nil {
-		pool = &sqlite.DBPool{Writer: db, Reader: db}
-	}
-	return newRouterWithPoolAndCORS(pool, staticDir, token, artifactsDir, broker, corsOrigins)
-}
-
-func newRouterWithPool(pool *sqlite.DBPool, staticDir, token, artifactsDir string) http.Handler {
-	return newRouterWithPoolAndBroker(pool, staticDir, token, artifactsDir, pubsub.NewBroker())
-}
-
-func newRouterWithPoolAndBroker(pool *sqlite.DBPool, staticDir, token, artifactsDir string, broker application.EventBroker) http.Handler {
-	corsOrigins := os.Getenv("RAVN_CORS_ORIGINS")
-	if corsOrigins == "" {
-		corsOrigins = "*"
-	}
-	return newRouterWithPoolAndCORS(pool, staticDir, token, artifactsDir, broker, corsOrigins)
-}
-
-func newRouterWithPoolAndCORS(pool *sqlite.DBPool, staticDir, token, artifactsDir string, broker application.EventBroker, corsOrigins string) http.Handler {
+// newRouter is the SINGLE wiring entry point: it composes the shared
+// Clock/IDGenerator/UnitOfWork and every use case from the resolved RouterConfig,
+// hands them to the HTTP adapter (internal/interface/http), and mounts the /api/v1
+// routes alongside /healthz and — when cfg.StaticDir holds a built UI (an
+// index.html) — the static assets at "/" with an SPA fallback. The API and healthz
+// patterns are exact paths, therefore MORE SPECIFIC than the "GET /" catch-all; Go 1.22
+// mux resolution always prefers the specific one regardless of registration order, so
+// static serving can never shadow them (proved by TestStaticServingDoesNotShadowAPIAndHealthz).
+//
+// Everything the builder needs comes from cfg (validated once in run()) plus the
+// injected runtime deps — there is no os.Getenv for the six validated values here,
+// so the wiring cannot drift from the startup validation path. It also avoids
+// infrastructure imports beyond sqlite (required for the pool/uow/event stores the
+// composition root injects).
+func newRouter(cfg httpapi.RouterConfig, pool *sqlite.DBPool, broker application.EventBroker) http.Handler {
 	mux := http.NewServeMux()
 
 	if broker == nil {
 		broker = pubsub.NewBroker()
 	}
-
-	// RAVN_PUBLIC_METRICS=true opts root /metrics back out of the bearer gate
-	// when a token is set (Prometheus scrapers that cannot send Authorization
-	// headers). Empty/false/unset → default: gated whenever a token is set.
-	publicMetrics := env.EnvBool("RAVN_PUBLIC_METRICS")
 
 	var (
 		writerDB *sql.DB
@@ -265,29 +253,20 @@ func newRouterWithPoolAndCORS(pool *sqlite.DBPool, staticDir, token, artifactsDi
 	now := clock.New()
 	mint := idgen.New()
 
-	// Multi-user auth (T3): resolve the gate mode + session TTL from env. run() already
-	// validated these and exits on error, so the errors here are non-fatal — on any surprise
-	// we fall back to safe defaults (token mode / 24h sessions) rather than fail to boot.
-	// The auth use case is only built when a writer DB exists; otherwise Deps.Auth stays nil
-	// and the /auth/* routes answer 404 ("not enabled").
-	authMode := httpapi.AuthModeToken
-	if m, e := httpapi.ResolveAuthMode(os.Getenv("RAVN_AUTH"), token != ""); e == nil {
-		authMode = m
-	}
-	sessionTTL, _ := httpapi.ParseSessionTTL(os.Getenv("RAVN_SESSION_TTL")) // 0/invalid → NewAuth default 24h
+	// Multi-user auth (T3): the gate mode + session TTL come straight from cfg (run()
+	// resolved and validated them). The auth use case is only built when a writer DB
+	// exists; otherwise Deps.Auth stays nil and the /auth/* routes answer 404.
 	var auth *application.Auth
 	if uow != nil {
-		auth = application.NewAuth(uow, now, mint, pwhash.New(pwhash.DefaultParams()), sessionTTL)
+		auth = application.NewAuth(uow, now, mint, pwhash.New(pwhash.DefaultParams()), cfg.SessionTTL)
 	}
 
-	// Multi-user scoping (T4): RAVN_SCOPING → Deps.Scoping (nil for global/default —
-	// every gate short-circuits with zero behavior change), RAVN_IDENTITY_OPEN →
-	// Deps.IdentityOpen. run() validated both + their auth-mode combination up front,
-	// so the fallbacks in ScopingFromEnv are defense in depth only. The identity
-	// resolver is wired whenever a database exists: it performs no I/O until used,
-	// and beyond gating it powers the created_by → owner display on rows that carry
-	// attribution (multiuser-mode creates); legacy unattributed rows never touch it.
-	scopingCfg, identityOpen := httpapi.ScopingFromEnv(os.Getenv("RAVN_SCOPING"), os.Getenv("RAVN_IDENTITY_OPEN"))
+	// Multi-user scoping (T4): cfg.Scoping drives Deps.Scoping (nil for global/default —
+	// every gate short-circuits with zero behavior change), cfg.IdentityOpen →
+	// Deps.IdentityOpen. The identity resolver is wired whenever a database exists: it
+	// performs no I/O until used, and beyond gating it powers the created_by → owner display
+	// on rows that carry attribution (multiuser-mode creates); legacy unattributed rows
+	// never touch it.
 	var identity *application.IdentityResolver
 	if uow != nil {
 		identity = application.NewIdentityResolver(uow)
@@ -326,20 +305,20 @@ func newRouterWithPoolAndCORS(pool *sqlite.DBPool, staticDir, token, artifactsDi
 		Auth:         auth,
 		Broker:       broker,
 		Events:       events,
-		Scoping:      scopingCfg,
+		Scoping:      cfg.Scoping,
 		Identity:     identity,
-		IdentityOpen: identityOpen,
-		ArtifactsDir: artifactsDir,
+		IdentityOpen: cfg.IdentityOpen,
+		ArtifactsDir: cfg.ArtifactsDir,
 	})
 	httpapi.RegisterRoutes(mux, app)
 
 	metricsHandler := metrics.Handler()
 	// Root /metrics lives OUTSIDE the /api prefix, so AuthMiddleware never sees
 	// it: gate it explicitly with the same bearer requirement as /api/v1/metrics
-	// whenever a token is set. RAVN_PUBLIC_METRICS=true (explicit opt-in) keeps
+	// whenever a token is set. cfg.PublicMetrics=true (explicit opt-in) keeps
 	// it publicly scrapable for Prometheus clients that cannot send an
 	// Authorization header; the empty-token local default stays open, as before.
-	mux.Handle("GET /metrics", httpapi.GateRootMetrics(token, publicMetrics)(metricsHandler))
+	mux.Handle("GET /metrics", httpapi.GateRootMetrics(cfg.Token, cfg.PublicMetrics)(metricsHandler))
 	mux.Handle("GET /api/v1/metrics", metricsHandler)
 
 	mux.HandleFunc("GET /healthz", httpapi.HealthzHandler(func(ctx context.Context) string {
@@ -348,7 +327,7 @@ func newRouterWithPoolAndCORS(pool *sqlite.DBPool, staticDir, token, artifactsDi
 
 	// POST /api/v1/admin/backup — zero-downtime hot backup (VACUUM INTO).
 	// Security: the route sits under the /api prefix, so the standard
-	// AuthMiddleware bearer-gates it whenever RAVN_TOKEN is set (401 on
+	// AuthMiddleware bearer-gates it whenever a token is set (401 on
 	// missing/mismatched token) — same posture as every other API route. The
 	// destination is additionally restricted by sqlite.ResolveBackupDest to an
 	// absolute path strictly inside the backup base directory
@@ -378,28 +357,32 @@ func newRouterWithPoolAndCORS(pool *sqlite.DBPool, staticDir, token, artifactsDi
 	}
 	mux.HandleFunc("POST /api/v1/admin/backup", httpapi.AdminBackupHandler(backupBase, backupRunner))
 
-	if httpapi.HasIndexHTML(staticDir) {
+	if httpapi.HasIndexHTML(cfg.StaticDir) {
 		// Slice 5a (ARCHITECTURE §7): the Go binary serves the Vite build with
 		// stdlib only — no web container. "GET /" is the least specific pattern
 		// on this mux, so it only ever sees GET/HEAD requests that no API or
 		// healthz pattern claimed.
-		public := os.DirFS(staticDir)
+		public := os.DirFS(cfg.StaticDir)
 		mux.Handle("GET /", httpapi.SPAFallback(public))
-		slog.Info("serving built web UI", "static_dir", staticDir)
+		slog.Info("serving built web UI", "static_dir", cfg.StaticDir)
 	} else {
 		// Graceful degradation (backend-only run, no built UI): keep the
 		// placeholder root; never fail to boot.
-		slog.Warn("no index.html in static dir; serving placeholder root instead of the web UI", "static_dir", staticDir)
+		slog.Warn("no index.html in static dir; serving placeholder root instead of the web UI", "static_dir", cfg.StaticDir)
 		mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			fmt.Fprintln(w, "ravn server ok — API is up; no built web UI found (set RAVN_STATIC_DIR to a Vite dist)")
 		})
 	}
 
+	// Empty CORSOrigins (zero-config) falls back to the wildcard default,
+	// exactly what DefaultCORSOptions carries — run() always populates it.
 	corsOpts := httpapi.DefaultCORSOptions()
-	corsOpts.AllowedOrigins = httpapi.ParseCORSOrigins(corsOrigins)
+	if len(cfg.CORSOrigins) > 0 {
+		corsOpts.AllowedOrigins = cfg.CORSOrigins
+	}
 
-	apiHandler := httpapi.AuthGate(authMode, token, auth)(mux)
+	apiHandler := httpapi.AuthGate(cfg.AuthMode, cfg.Token, auth)(mux)
 	meteredHandler := metrics.Middleware(apiHandler)
 	corsHandler := httpapi.CORSMiddleware(corsOpts)(meteredHandler)
 	return httpapi.SecurityHeadersMiddleware()(corsHandler)
