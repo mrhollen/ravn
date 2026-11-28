@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
-import { seedProject, seedTask } from './seed';
+import { seedProject as seedProjectRaw, seedTask as seedTaskRaw } from './seed';
 
 // E2E coverage for the full-board "filtered empty state" (Rävn task
 // 01M3MMXFXNYK8VS82HHA07VHGT): a banner across the columns when active filters
@@ -10,8 +10,23 @@ import { seedProject, seedTask } from './seed';
 // is asserted too. Mirrors the ephemeral-server scaffolding of board.spec.ts —
 // each test seeds its own project + tasks via REST, then drives the real UI.
 
+let serverUrl: string;
+
+/** Seed a project via REST and return its row. */
+async function seedProject(name: string) {
+  const project = await seedProjectRaw(serverUrl, name);
+  expect(project.id).toBeTruthy();
+  return project;
+}
+
+/** Seed a task in the given project via REST and return its row. */
+async function seedTask(projectId: string, body: Parameters<typeof seedTaskRaw>[2]) {
+  const task = await seedTaskRaw(serverUrl, projectId, body);
+  expect(task?.id).toBeTruthy();
+  return task;
+}
+
 test.describe('filtered empty state', () => {
-  let serverUrl: string;
   let uncaughtConsoleErrors: string[] = [];
 
   // The ephemeral ravn-server (random port + temp DB) is owned by the shared worker fixture.
@@ -35,7 +50,6 @@ test.describe('filtered empty state', () => {
     expect(uncaughtConsoleErrors).toEqual([]);
   });
 
-  /** Seed a project via REST and return its row. */
   /** Open the app and select the freshly seeded project via the real dropdown. */
   async function openProject(page: import('@playwright/test').Page, projectId: string): Promise<void> {
     await page.goto(serverUrl);
@@ -45,9 +59,9 @@ test.describe('filtered empty state', () => {
   const nonsenseSearch = 'zzz-no-such-task-xyz';
 
   test('shows the filtered empty state when search hides all tasks', async ({ page }) => {
-    const project = await seedProject(serverUrl, 'Filtered Empty Project');
+    const project = await seedProject('Filtered Empty Project');
     for (const t of ['First Seeded Task', 'Second Seeded Task', 'Third Seeded Task']) {
-      await seedTask(serverUrl, project.id, { title: t });
+      await seedTask(project.id, { title: t });
     }
     await openProject(page, project.id);
 
@@ -72,9 +86,9 @@ test.describe('filtered empty state', () => {
   });
 
   test('reset button clears filters and reveals tasks', async ({ page }) => {
-    const project = await seedProject(serverUrl, 'Reset Filters Project');
+    const project = await seedProject('Reset Filters Project');
     for (const t of ['First Seeded Task', 'Second Seeded Task', 'Third Seeded Task']) {
-      await seedTask(serverUrl, project.id, { title: t });
+      await seedTask(project.id, { title: t });
     }
     await openProject(page, project.id);
 
@@ -98,7 +112,7 @@ test.describe('filtered empty state', () => {
   test('does not show the banner on a truly empty project', async ({ page }) => {
     // Project with zero tasks — active filters still change nothing visible,
     // and the board must keep its plain empty-project look (no banner).
-    const project = await seedProject(serverUrl, 'Truly Empty Project');
+    const project = await seedProject('Truly Empty Project');
     await openProject(page, project.id);
 
     const banner = page.locator('[data-testid="filtered-empty-state"]');
@@ -111,8 +125,8 @@ test.describe('filtered empty state', () => {
   });
 
   test('reports a singular count for exactly one hidden task', async ({ page }) => {
-    const project = await seedProject(serverUrl, 'Singular Count Project');
-    await seedTask(serverUrl, project.id, { title: 'Lone Seeded Task' });
+    const project = await seedProject('Singular Count Project');
+    await seedTask(project.id, { title: 'Lone Seeded Task' });
     await openProject(page, project.id);
 
     const banner = page.locator('[data-testid="filtered-empty-state"]');
