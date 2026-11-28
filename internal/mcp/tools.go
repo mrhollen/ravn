@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"strconv"
 	"strings"
 
@@ -402,44 +401,58 @@ func recentHandoffs(comments []apiclient.Comment, n int) []HandoffComment {
 	return out
 }
 
-// --- /healthz proxy ---------------------------------------------------------------------
+// --- shared tool-registration plumbing --------------------------------------------------
 
-// UpstreamHealth is the subset of *apiclient.Client the MCP container's
-// /healthz needs. It exists so the handler is testable without a full client.
-type UpstreamHealth interface {
-	BaseURL() string
-	Health(ctx context.Context) (*apiclient.Health, error)
+// toolDef captures everything needed to register one ravn tool: the wire-visible
+// name, the exact options passed to mcpgo.NewTool (description + input schema),
+// the actor policy the tool runs under (nil for read tools), and the per-tool
+// invoke closure. Adding or adjusting a tool means editing only the options and
+// the invoke body — the NewTool + AddTool wiring is never duplicated.
+type toolDef struct {
+	name    string
+	options []mcpgo.ToolOption
+	policy  *actorPolicy
+	invoke  func(h *toolHandler) (*mcpgo.CallToolResult, error)
 }
 
-// HealthzHandler implements GET /healthz for the MCP container: it proxies the
-// main server's /healthz so docker `depends_on: service_healthy` chains through
-// ravn-mcp. 200 only when upstream is healthy; an upstream 503 (degraded DB)
-// is re-emitted verbatim with its status; an unreachable upstream maps to a
-// fresh 503 degraded body (never 200 — that would let compose start dependents
-// against a dead backend).
-func HealthzHandler(up UpstreamHealth) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		h, err := up.Health(r.Context())
-		switch {
-		case err == nil:
-			writeJSON(w, http.StatusOK, h)
-		default:
-			if e, ok := apiclient.AsAPIError(err); ok { // upstream answered (e.g. 503 degraded) → proxy verbatim
-				w.Header().Set("Content-Type", "application/json; charset=utf-8")
-				w.WriteHeader(e.StatusCode)
-				_, _ = w.Write(e.Body)
-				return
-			}
-			writeJSON(w, http.StatusServiceUnavailable, apiclient.Health{
-				Status: "degraded",
-				DB:     "error: ravn-server unreachable at " + up.BaseURL(),
-			})
-		}
+// toolHandler is the per-call plumbing handed to every invoke closure: the raw
+// request, the client and the bound tool name, plus the decode helpers
+// (toolID / optionalULID / resolveActor) with the tool name already wired in.
+type toolHandler struct {
+	ctx    context.Context
+	req    mcpgo.CallToolRequest
+	c      Client
+	tool   string
+	policy *actorPolicy
+}
+
+// resolveActor applies the tool's actor policy to the decoded arguments. Read
+// tools (policy == nil) always return a zero actor and nil error — no actor
+// rides the wire on a GET.
+func (h *toolHandler) resolveActor() (apiclient.Actor, *mcpgo.CallToolResult) {
+	if h.policy == nil {
+		return apiclient.Actor{}, nil
 	}
+	return h.policy.resolve(h.tool, h.ctx, h.req.GetArguments())
 }
 
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+// toolID is the tool-name-bound twin of the package-level toolID helper.
+func (h *toolHandler) toolID(arg string) (string, *mcpgo.CallToolResult) {
+	return toolID(h.req, h.tool, arg)
+}
+
+// optionalULID is the tool-name-bound twin of the package-level optionalULID helper.
+func (h *toolHandler) optionalULID(arg string) (string, *mcpgo.CallToolResult) {
+	return optionalULID(h.req, h.tool, arg)
+}
+
+// registerTool builds the tool and attaches the invoke handler exactly once —
+// the only place a tool is registered. Each register* function supplies its
+// name, options and per-tool invoke closure; the decode→validate→resolve→call→
+// return plumbing below is shared.
+func registerTool(s *mcpsrv.MCPServer, c Client, def toolDef) {
+	tool := mcpgo.NewTool(def.name, def.options...)
+	s.AddTool(tool, func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+		return def.invoke(&toolHandler{ctx: ctx, req: req, c: c, tool: def.name, policy: def.policy})
+	})
 }
