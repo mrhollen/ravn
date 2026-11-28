@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask } from './seed';
 
 // Wide centered task-detail modal — Rävn task 01M47MWSTTPS14M6XB1A8HFPV1.
 // The default detail surface (>=md) is a WIDE CENTERED MODAL (80vw, max-w-5xl)
@@ -9,15 +10,6 @@ import { selectProjectViaDropdown } from './helpers';
 
 const MOBILE_VIEWPORT = { width: 375, height: 812 };
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 const SEED_ACTOR = { name: 'e2e-modal-seed', type: 'agent' };
 
@@ -32,22 +24,17 @@ test.describe('Wide centered task-detail modal', () => {
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Modal E2E project',
-      description: 'Seeded for the wide centered modal e2e spec',
-      actor: SEED_ACTOR,
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, 'Modal E2E project', { description: 'Seeded for the wide centered modal e2e spec', actor: SEED_ACTOR });
+ projectId = proj.id;
 
     // Plain fixture (no ACs/comments): the panel stays compact so screenshots
     // of the centered layout are uncluttered.
-    fixtureTask = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    fixtureTask = await seedTask(`${serverUrl}`, projectId, {
       title: 'Modal fixture',
       description: 'Fixture for the modal spec.',
       priority: 2,
       actor: SEED_ACTOR,
-    })).task; // POST /tasks → { task, possible_duplicates }
+    }); // POST /tasks → { task, possible_duplicates }
   });
 
   test.beforeEach(async ({ page }) => {

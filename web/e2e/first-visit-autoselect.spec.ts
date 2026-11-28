@@ -14,6 +14,7 @@
 // call carries the Bearer header.
 import { test, expect } from './fixtures';
 import { expectProjectSelected, selectProjectViaDropdown } from './helpers';
+import { apiJson, seedProject, seedTask } from './seed';
 
 // A real non-empty token: the server runs in TOKEN-REQUIRED mode (via the
 // isolatedServer fixture's env override below), so a fresh visitor's boot fetch
@@ -52,47 +53,13 @@ test.describe('First-visit auth token auto-select', () => {
     });
   });
 
-  // --- seed helpers (auth is REQUIRED: every call carries the Bearer token) ---
-
-  const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-
-  async function seedProject(name: string, description = ''): Promise<{ id: string; name: string }> {
-    const res = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        name,
-        ...(description ? { description } : {}),
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(res.ok).toBe(true);
-    return res.json();
-  }
-
-  async function seedTask(projectId: string, title: string): Promise<{ id: string }> {
-    const res = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        project_id: projectId,
-        title,
-        priority: 2,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(res.ok).toBe(true);
-    const data = await res.json();
-    return data.task;
-  }
+  // --- seeding goes through web/e2e/seed.ts — every call carries the Bearer token ---
 
   /** Canonical server order of projects — the same list+order the browser app
    *  receives. Used to derive which project SHOULD be auto-selected without
    *  assuming creation order. */
   async function canonicalProjects(): Promise<Array<{ id: string; name: string }>> {
-    const res = await fetch(`${serverUrl}/api/v1/projects`, { headers: authHeaders });
-    expect(res.ok).toBe(true);
-    const data = await res.json();
+    const data = await apiJson(`${serverUrl}/api/v1/projects`, { token: TOKEN });
     return data.projects;
   }
 
@@ -119,8 +86,8 @@ test.describe('First-visit auth token auto-select', () => {
     isolatedServer,
   }) => {
     serverUrl = isolatedServer.url; // dedicated per-test token-required server
-    const project = await seedProject('AutoSelect Project');
-    const task = await seedTask(project.id, 'First Visit Task');
+    const project = await seedProject(serverUrl, 'AutoSelect Project', { token: TOKEN });
+    const task = await seedTask(serverUrl, project.id, { title: 'First Visit Task', priority: 2, token: TOKEN });
 
     // Fresh context (no stored token) → auth modal opens on the boot 401…
     await firstVisitSaveToken(page);
@@ -141,10 +108,10 @@ test.describe('First-visit auth token auto-select', () => {
 
   test('AC2: manual project selection still works after first-visit auto-select', async ({ page, isolatedServer }) => {
     serverUrl = isolatedServer.url; // dedicated per-test token-required server
-    const pA = await seedProject('Manual Switch Project A');
-    await seedTask(pA.id, 'Alpha Board Task');
-    const pB = await seedProject('Manual Switch Project B');
-    await seedTask(pB.id, 'Beta Board Task');
+    const pA = await seedProject(serverUrl, 'Manual Switch Project A', { token: TOKEN });
+    await seedTask(serverUrl, pA.id, { title: 'Alpha Board Task', priority: 2, token: TOKEN });
+    const pB = await seedProject(serverUrl, 'Manual Switch Project B', { token: TOKEN });
+    await seedTask(serverUrl, pB.id, { title: 'Beta Board Task', priority: 2, token: TOKEN });
 
     // Canonical server order — do NOT assume creation order.
     const canonical = await canonicalProjects();

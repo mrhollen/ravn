@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask } from './seed';
 
 // "Write / Preview" toggle + draft auto-save for the two markdown textareas in
 // the task-detail drawer (description in edit mode, comment always). Verifies:
@@ -11,15 +12,6 @@ import { selectProjectViaDropdown } from './helpers';
 // Self-contained like the other specs: ephemeral ravn-server on a random high
 // port (never :8080), temp DB, pre-built dist.
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 const SEED_ACTOR = { name: 'e2e-draft-seed', type: 'agent' };
 
@@ -38,22 +30,17 @@ test.describe('Write/Preview toggle + draft auto-save', () => {
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Draft Preview E2E project',
-      description: 'Seeded for the write/preview + draft auto-save spec',
-      actor: SEED_ACTOR,
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, 'Draft Preview E2E project', { description: 'Seeded for the write/preview + draft auto-save spec', actor: SEED_ACTOR });
+ projectId = proj.id;
 
     // Plain fixture (no ACs): the only "Edit" button in the drawer belongs to
     // the description section.
-    fixtureTask = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    fixtureTask = await seedTask(`${serverUrl}`, projectId, {
       title: 'Draft fixture',
       description: 'Fixture for the draft/preview spec.',
       priority: 2,
       actor: SEED_ACTOR,
-    })).task; // POST /tasks → { task, possible_duplicates }
+    }); // POST /tasks → { task, possible_duplicates }
   });
 
   test.beforeEach(async ({ page }) => {

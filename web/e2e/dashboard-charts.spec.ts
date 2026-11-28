@@ -1,19 +1,15 @@
 import { randomUUID } from 'crypto';
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { apiJson as sharedApiJson } from './seed';
 
 const SEED_ACTOR = { name: 'e2e-charts-seed', type: 'agent' as const };
 
+// Positional-arg convenience over the shared seed.ts primitive (keeps this
+// spec's existing `apiJson(url, method, body?)` call sites unchanged).
 async function apiJson(url: string, method: string, body?: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) {
-    throw new Error(`${method} ${url} failed (${res.status}): ${await res.text()}`);
-  }
-  return res.status === 204 ? undefined : res.json();
+  const m: 'GET' | 'POST' | 'PATCH' | 'PUT' = method as 'GET' | 'POST' | 'PATCH' | 'PUT';
+  return sharedApiJson(url, { method: m, ...(body !== undefined ? { body } : {}) });
 }
 
 test.describe('Dashboard charts (/report/history)', () => {

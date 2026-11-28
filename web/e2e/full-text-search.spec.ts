@@ -9,6 +9,7 @@
 
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown, expectProjectSelected } from './helpers';
+import { seedProject, seedTask, patchTask, setNotes } from './seed';
 import path from 'path'; // path.join(testInfo.outputDir, …) for evidence screenshots
 
 const ACTOR = { name: 'e2e', type: 'human' as const };
@@ -19,35 +20,9 @@ const NOTES_TERM = 'velvet-cassowary-4821'; // seeded into a task's NOTES blob
 const TITLE_TERM = 'quine-title-term'; // seeded into a task TITLE
 const DONE_TERM = 'burly-zinnia-1734'; // seeded into the OLDEST done task's description
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
-  return res.json();
-}
 
-async function putJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`PUT ${url} → ${res.status}`);
-  return res.json();
-}
 
-async function patchJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`PATCH ${url} → ${res.status}`);
-  return res.json();
-}
+
 
 /** All VISIBLE board cards (scoped to the kanban grid so modal/full-page
  *  <article> nodes elsewhere in the DOM can't leak into the count). */
@@ -67,39 +42,31 @@ test.describe('Full-text board search across description and notes (01M5XTAW3RZ4
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    projA = await postJson(`${serverUrl}/api/v1/projects`, { name: 'Full Text Alpha', actor: ACTOR });
-    taskDesc = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projA.id,
-      title: 'Zeta Card D',
-      description: `Body copy with ${DESC_TERM} deep in the prose.`,
-      actor: ACTOR,
-    })).task;
+    projA = await seedProject(`${serverUrl}`, 'Full Text Alpha', { actor: ACTOR });
+ taskDesc = await seedTask(`${serverUrl}`, projA.id, {
+   title: 'Zeta Card D',
+   description: `Body copy with ${DESC_TERM} deep in the prose.`,
+   actor: ACTOR,
+ });
 
-    taskNotes = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projA.id,
+    taskNotes = await seedTask(`${serverUrl}`, projA.id, {
       title: 'Zeta Card N',
       description: 'Generic body copy.',
       actor: ACTOR,
-    })).task;
-    // The NOTES blob carries the term (whole-blob replace, no version field).
-    await putJson(`${serverUrl}/api/v1/tasks/${taskNotes.id}/notes`, {
-      notes: `Findings so far: ${NOTES_TERM} is the key marker.`,
-      actor: ACTOR,
     });
+    // The NOTES blob carries the term (whole-blob replace, no version field).
+    await setNotes(`${serverUrl}`, `${taskNotes.id}`, `Findings so far: ${NOTES_TERM} is the key marker.`, { actor: ACTOR });
+ taskTitle = await seedTask(`${serverUrl}`, projA.id, {
+   title: `Zeta Card T ${TITLE_TERM}`,
+   description: 'Generic body copy.',
+   actor: ACTOR,
+ });
 
-    taskTitle = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projA.id,
-      title: `Zeta Card T ${TITLE_TERM}`,
-      description: 'Generic body copy.',
-      actor: ACTOR,
-    })).task;
-
-    taskNone = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projA.id,
+    taskNone = await seedTask(`${serverUrl}`, projA.id, {
       title: 'Zeta Card O',
       description: 'No special terms in here at all.',
       actor: ACTOR,
-    })).task;
+    });
   });
 
   test('AC1/AC2: typing a term found only in a task DESCRIPTION shows exactly that card, with the match-source chip', async ({ page }, testInfo) => {
@@ -211,17 +178,14 @@ test.describe('Full-text search bypasses the done-column pagination cap (01M5XTA
     // 25 done tasks in a fresh project; task 0 (completed FIRST → oldest) is
     // the one whose description carries the unique search term. Sequential
     // completion keeps strictly increasing completed_at timestamps.
-    projB = await postJson(`${serverUrl}/api/v1/projects`, { name: 'Full Text Beta', actor: ACTOR });
-    const created: any[] = [];
+    projB = await seedProject(`${serverUrl}`, 'Full Text Beta', { actor: ACTOR });
+ const created: any[] = [];
     for (let i = 0; i < 25; i++) {
-      const t = (
-        await postJson(`${serverUrl}/api/v1/tasks`, {
-          project_id: projB.id,
+      const t = await seedTask(`${serverUrl}`, projB.id, {
           title: `Beta Done ${i}`,
           description: i === 0 ? `Archive notes mentioning ${DONE_TERM}.` : 'Routine record.',
           actor: ACTOR,
-        })
-      ).task;
+        });
       created.push(t);
     }
     // Workflow matrix is todo→doing→done (direct todo→done is rejected with a
@@ -231,9 +195,9 @@ test.describe('Full-text search bypasses the done-column pagination cap (01M5XTA
     // task 0's completed_at is strictly the oldest — deterministically the tail of
     // the newest-first Done sort, i.e. behind the default 20-card cap.
     const complete = async (t: any) => {
-      const doing = await patchJson(`${serverUrl}/api/v1/tasks/${t.id}`, { status: 'doing', version: t.version, actor: ACTOR });
-      await patchJson(`${serverUrl}/api/v1/tasks/${t.id}`, { status: 'done', version: doing.version, actor: ACTOR });
-    };
+      const doing = await patchTask(`${serverUrl}`, `${t.id}`, { status: 'doing', version: t.version, actor: ACTOR });
+ await patchTask(`${serverUrl}`, `${t.id}`, { status: 'done', version: doing.version, actor: ACTOR });
+ };
     await complete(created[0]);
     // Intentional pacing (not an assertion wait): pause >1s so the server's
     // second-precision completed_at stamps task 0 strictly oldest (see above).

@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask, relateTask } from './seed';
 
 test.describe('Frontend robustness & accessibility: storage resilience, markdown sanitization, card ARIA semantics', () => {
   let serverUrl = ''; // worker-scoped shared server (each test seeds + selects its own project by id; R8 auto-selects the one it creates)
@@ -65,53 +66,30 @@ test.describe('Frontend robustness & accessibility: storage resilience, markdown
 
   test('R9: renderMarkdown renders blockquotes, code blocks, and sanitizes XSS in UI', async ({ page }) => {
     // 1. Seed project with tasks exercising markdown features
-    const pRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Markdown Test Project',
-        actor: { name: 'test', type: 'human' },
-      }),
-    });
-    const proj = await pRes.json();
+    const proj = await seedProject(`${serverUrl}`, 'Markdown Test Project', { actor: { name: 'test', type: 'human' } });
 
     // Task 1: Blockquote
-    await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: proj.id,
-        title: 'Task With Blockquote',
-        description: '> Note: verify claim lease carefully',
-        priority: 2,
-        actor: { name: 'test', type: 'human' },
-      }),
+    await seedTask(`${serverUrl}`, proj.id, {
+      title: 'Task With Blockquote',
+      description: '> Note: verify claim lease carefully',
+      priority: 2,
+      actor: { name: 'test', type: 'human' },
     });
 
     // Task 2: Code block with special characters (<, >, &)
-    await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: proj.id,
-        title: 'Task With Code Block',
-        description: '```javascript\nif (x < 10 && y > 20) { return true; }\n```',
-        priority: 2,
-        actor: { name: 'test', type: 'human' },
-      }),
+    await seedTask(`${serverUrl}`, proj.id, {
+      title: 'Task With Code Block',
+      description: '```javascript\nif (x < 10 && y > 20) { return true; }\n```',
+      priority: 2,
+      actor: { name: 'test', type: 'human' },
     });
 
     // Task 3: XSS attack payload
-    await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: proj.id,
-        title: 'Task With XSS Payload',
-        description: '<script>alert("xss")</script><svg><animate onbegin=alert(1)>svg</svg><form><input value="hack"></form>Safe text here',
-        priority: 2,
-        actor: { name: 'test', type: 'human' },
-      }),
+    await seedTask(`${serverUrl}`, proj.id, {
+      title: 'Task With XSS Payload',
+      description: '<script>alert("xss")</script><svg><animate onbegin=alert(1)>svg</svg><form><input value="hack"></form>Safe text here',
+      priority: 2,
+      actor: { name: 'test', type: 'human' },
     });
 
     await page.goto(serverUrl);
@@ -170,27 +148,14 @@ test.describe('Frontend robustness & accessibility: storage resilience, markdown
   test('R9b: protocol-relative markdown links render as non-clickable text (security)', async ({ page }) => {
     // Ticket 01M3MMYWX96KGGYRZTCXD4FNVG: //evil.com must NOT survive sanitization
     // as a clickable href, while root-relative paths stay real anchors.
-    const pRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Protocol Relative Link Project',
-        actor: { name: 'test', type: 'human' },
-      }),
-    });
-    const proj = await pRes.json();
+    const proj = await seedProject(`${serverUrl}`, 'Protocol Relative Link Project', { actor: { name: 'test', type: 'human' } });
 
-    await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: proj.id,
-        title: 'Task With Protocol Relative Link',
-        // Markdown link + raw-HTML anchor with protocol-relative URLs, plus a safe root-relative one.
-        description: '[phish](//evil.com/p) and <a href="///x">triple slash</a> and [ok](/tasks/123)',
-        priority: 2,
-        actor: { name: 'test', type: 'human' },
-      }),
+    await seedTask(`${serverUrl}`, proj.id, {
+      title: 'Task With Protocol Relative Link',
+      // Markdown link + raw-HTML anchor with protocol-relative URLs, plus a safe root-relative one.
+      description: '[phish](//evil.com/p) and <a href="///x">triple slash</a> and [ok](/tasks/123)',
+      priority: 2,
+      actor: { name: 'test', type: 'human' },
     });
 
     await page.goto(serverUrl);
@@ -220,25 +185,12 @@ test.describe('Frontend robustness & accessibility: storage resilience, markdown
 
   test('R10: Kanban cards use <article> container, no role="button", and scoped keyboard handlers', async ({ page }) => {
     // 1. Seed project with a task
-    const pRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'A11y Test Project',
-        actor: { name: 'test', type: 'human' },
-      }),
-    });
-    const proj = await pRes.json();
+    const proj = await seedProject(`${serverUrl}`, 'A11y Test Project', { actor: { name: 'test', type: 'human' } });
 
-    await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: proj.id,
-        title: 'A11y Semantic Card Task',
-        priority: 1,
-        actor: { name: 'test', type: 'human' },
-      }),
+    await seedTask(`${serverUrl}`, proj.id, {
+      title: 'A11y Semantic Card Task',
+      priority: 1,
+      actor: { name: 'test', type: 'human' },
     });
 
     await page.goto(serverUrl);
@@ -290,25 +242,13 @@ test.describe('Frontend robustness & accessibility: storage resilience, markdown
   // priority/assignee/due/blocker badges are real DOM text inside the card.
   test('R10b: card name via aria-labelledby→title; metadata badges are real traversable DOM content', async ({ page }) => {
     // Seed a project with one task carrying the FULL visible-metadata set plus an open blocker.
-    const pRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'A11y Metadata Card Project', actor: { name: 'test', type: 'human' } }),
-    });
-    const proj = await pRes.json();
+    const proj = await seedProject(`${serverUrl}`, 'A11y Metadata Card Project', { actor: { name: 'test', type: 'human' } });
 
-    const blockerRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: proj.id,
-        title: 'Prereq Blocker Task',
-        priority: 3,
-        actor: { name: 'test', type: 'human' },
-      }),
+    const blocker = await seedTask(`${serverUrl}`, proj.id, {
+      title: 'Prereq Blocker Task',
+      priority: 3,
+      actor: { name: 'test', type: 'human' },
     });
-    expect(blockerRes.ok).toBe(true);
-    const blocker = (await blockerRes.json()).task;
 
     // Due date: UTC midnight +3 days (timezone-stable by construction).
     const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -320,28 +260,16 @@ test.describe('Frontend robustness & accessibility: storage resilience, markdown
       dueDay.getUTCFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const };
     const expectedDueLabel = anchor.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...yearOpts, timeZone: 'UTC' });
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: proj.id,
-        title: 'Metadata Card Task',
-        priority: 3,
-        due_at: dueAt,
-        assignee: { name: 'e2e-owner', type: 'human' },
-        actor: { name: 'test', type: 'human' },
-      }),
+    const task = await seedTask(`${serverUrl}`, proj.id, {
+      title: 'Metadata Card Task',
+      priority: 3,
+      due_at: dueAt,
+      assignee: { name: 'e2e-owner', type: 'human' },
+      actor: { name: 'test', type: 'human' },
     });
-    expect(taskRes.ok).toBe(true);
-    const task = (await taskRes.json()).task;
 
     // Open the blocker so the card's "blocked" badge is in play.
-    const relRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}/relations`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ other_id: blocker.id, kind: 'blocked-by', actor: { name: 'test', type: 'human' } }),
-    });
-    expect(relRes.ok).toBe(true);
+    await relateTask(`${serverUrl}`, `${task.id}`, blocker.id, 'blocked-by', { actor: { name: 'test', type: 'human' } });
 
     await page.goto(serverUrl);
     await selectProjectViaDropdown(page, proj.id);

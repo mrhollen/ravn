@@ -17,6 +17,7 @@ import { test, expect } from './fixtures';
 import fs from 'fs'; // write QA-evidence screenshots to web/test-results/ (gitignored)
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { seedProject, seedTask, claimTask } from './seed';
 
 // QA-evidence artifact anchor (NOT server scaffolding): screenshots land in
 // web/test-results/ (ephemeral, gitignored).
@@ -34,52 +35,25 @@ test.describe('claim lease expiry (active vs expired contrast)', () => {
   // shared worker server + DB are safe to use here.
   test('active lease stays indigo+pulsing; expired lease renders muted with cue', async ({ page, serverUrl }) => {
     // ---------------------------------------------------------------- seed
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: `Claim Expired E2E ${Date.now()}`,
-        description: 'Seeded for the lease-expiry contrast spec',
-        actor: { name: ACTIVE_ACTOR, type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, `Claim Expired E2E ${Date.now()}`, { description: 'Seeded for the lease-expiry contrast spec', actor: { name: ACTIVE_ACTOR, type: 'agent' } });
 
     const makeTask = async (title: string) => {
-      const res = await fetch(`${serverUrl}/api/v1/tasks`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          project_id: project.id,
-          title,
-          description: `Seeded lease state: ${title}`,
-          priority: 2,
-          actor: { name: ACTIVE_ACTOR, type: 'agent' },
-        }),
+      const resRow = await seedTask(`${serverUrl}`, project.id, {
+        title,
+        description: `Seeded lease state: ${title}`,
+        priority: 2,
+        actor: { name: ACTIVE_ACTOR, type: 'agent' },
       });
-      expect(res.ok).toBe(true);
-      return (await res.json()).task;
+      return resRow;
     };
     const activeTask = await makeTask(ACTIVE_TITLE);
     const expiredTask = await makeTask(EXPIRED_TITLE);
 
     // A: default 15-minute lease → ACTIVE throughout the test.
-    const claimA = await fetch(`${serverUrl}/api/v1/tasks/${activeTask.id}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: { name: ACTIVE_ACTOR, type: 'agent' } }),
-    });
-    expect(claimA.ok).toBe(true);
+    await claimTask(`${serverUrl}`, `${activeTask.id}`, { actor: { name: ACTIVE_ACTOR, type: 'agent' } });
 
     // B: ttl_sec=1 lease → genuinely EXPIRED ~1s later (real server state, no mocking).
-    const claimB = await fetch(`${serverUrl}/api/v1/tasks/${expiredTask.id}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: { name: EXPIRED_ACTOR, type: 'agent' }, ttl_sec: 1 }),
-    });
-    expect(claimB.ok).toBe(true);
-    const leaseB = await claimB.json();
+    const leaseB = await claimTask(`${serverUrl}`, `${expiredTask.id}`, { actor: { name: EXPIRED_ACTOR, type: 'agent' }, ttl_sec: 1 });
     expect(leaseB.claimed_by?.name).toBe(EXPIRED_ACTOR);
     expect(typeof leaseB.claim_expires_at).toBe('string');
 

@@ -2,6 +2,7 @@ import { test, expect, getFreePort } from './fixtures';
 import { expectProjectSelected, selectProjectViaDropdown } from './helpers';
 import http from 'http';
 import path from 'path';
+import { seedProject, seedTask, getTask, patchTask, claimTask, postComment, relateTask, completeAcceptanceCriterion, apiJson } from './seed';
 
 // Shared seed for the "hoist parents" tests below (one per acceptance
 // criterion): a project with two parent tasks — each linked to one child that is
@@ -11,49 +12,22 @@ import path from 'path';
 async function seedHoistFixture(serverUrl: string, projectName: string): Promise<{ project: any }> {
   const actor = { name: 'e2e-seed', type: 'agent' };
 
-  const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: projectName, actor }), // project names are unique server-side
-  });
-  expect(projRes.ok).toBe(true);
-  const project = await projRes.json();
+  const project = await seedProject(`${serverUrl}`, projectName, { actor: actor });
 
   const mkTask = async (title: string, priority: number) => {
-    const res = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project_id: project.id, title, priority, actor }),
-    });
-    expect(res.ok).toBe(true);
-    return (await res.json()).task;
+    const resRow = await seedTask(`${serverUrl}`, project.id, { title, priority, actor });
+    return resRow;
   };
 
   // todo → doing → done (direct todo→done is an invalid transition). Keeps the
   // child counted for subtask_total (non-archived) off the To-Do column.
   const moveDone = async (task: any) => {
-    const doing = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: task.version, status: 'doing', actor }),
-    });
-    expect(doing.ok).toBe(true);
-    const d = await doing.json();
-    const done = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: d.version, status: 'done', actor }),
-    });
-    expect(done.ok).toBe(true);
+    const d = await patchTask(`${serverUrl}`, `${task.id}`, { version: task.version, status: 'doing', actor });
+    await patchTask(`${serverUrl}`, `${task.id}`, { version: d.version, status: 'done', actor });
   };
 
   const relateChild = async (child: any, parent: any) => {
-    const relRes = await fetch(`${serverUrl}/api/v1/tasks/${child.id}/relations`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ other_id: parent.id, kind: 'child', actor }),
-    });
-    expect(relRes.ok).toBe(true);
+    await relateTask(`${serverUrl}`, `${child.id}`, parent.id, 'child', { actor: actor });
   };
 
   const parentA = await mkTask('Parent A', 3);
@@ -70,9 +44,7 @@ async function seedHoistFixture(serverUrl: string, projectName: string): Promise
 
   // Sanity: the board payload must mark both parents via subtask_total — the
   // exact parent signal the hoist feature relies on.
-  const boardRes = await fetch(`${serverUrl}/api/v1/projects/${project.id}/board`);
-  expect(boardRes.ok).toBe(true);
-  const board = await boardRes.json();
+  const board = await apiJson(`${serverUrl}/api/v1/projects/${project.id}/board`);
   const todoById: Record<string, any> = {};
   for (const t of board.tasks.todo) todoById[t.id] = t;
   expect(todoById[parentA.id].subtask_total).toBe(1);
@@ -134,33 +106,15 @@ test.describe('Web E2E test suite', () => {
     // -------------------------------------------------------------------------
     // Step 1: Seed project and tasks via API (acceptance criterion 1)
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Browser E2E Project',
-        description: 'Seeded via API for browser E2E test',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Browser E2E Project', { description: 'Seeded via API for browser E2E test', actor: { name: 'e2e-seed', type: 'agent' } });
     expect(project.id).toBeTruthy();
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Task To Move',
-        description: 'Seeded task that will be moved via real UI flow',
-        priority: 2,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const initialTask = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Task To Move',
+      description: 'Seeded task that will be moved via real UI flow',
+      priority: 2,
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(taskRes.ok).toBe(true);
-    const taskData = await taskRes.json();
-    const initialTask = taskData.task;
     expect(initialTask?.id).toBeTruthy();
 
     // -------------------------------------------------------------------------
@@ -269,99 +223,40 @@ test.describe('Web E2E test suite', () => {
     // -------------------------------------------------------------------------
     // Seed one "rich" task (3 criteria, 1 done, 2 comments) and one plain task
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Card Badge Project',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Card Badge Project', { actor: { name: 'e2e-seed', type: 'agent' } });
 
-    const richRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Rich Badge Task',
-        priority: 2,
-        acceptance_criteria: ['First criterion', 'Second criterion', 'Third criterion'],
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const rich = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Rich Badge Task',
+      priority: 2,
+      acceptance_criteria: ['First criterion', 'Second criterion', 'Third criterion'],
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(richRes.ok).toBe(true);
-    const rich = (await richRes.json()).task;
 
     // Mark AC 1 done, then post two comments.
-    const acToggleRes = await fetch(`${serverUrl}/api/v1/tasks/${rich.id}/acceptance-criteria/1`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: { name: 'e2e-seed', type: 'agent' }, done: true }),
-    });
-    expect(acToggleRes.ok).toBe(true);
+    await completeAcceptanceCriterion(`${serverUrl}`, `${rich.id}`, 1, { actor: { name: 'e2e-seed', type: 'agent' } });
     for (let i = 1; i <= 2; i++) {
-      const cRes = await fetch(`${serverUrl}/api/v1/tasks/${rich.id}/comments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          actor: { name: `badge-agent-${i}`, type: 'agent' },
-          kind: 'progress',
-          body: `Badge comment ${i}`,
-        }),
-      });
-      expect(cRes.ok).toBe(true);
+      await postComment(`${serverUrl}`, `${rich.id}`, 'progress', `Badge comment ${i}`, { actor: { name: `badge-agent-${i}`, type: 'agent' } });
     }
 
-    const plainRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Plain Badge Task',
-        priority: 3,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const plain = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Plain Badge Task',
+      priority: 3,
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(plainRes.ok).toBe(true);
-    const plain = (await plainRes.json()).task;
 
-    const acOnlyRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'AC Only Badge Task',
-        priority: 2,
-        acceptance_criteria: ['Criterion one', 'Criterion two'],
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const acOnly = await seedTask(`${serverUrl}`, project.id, {
+      title: 'AC Only Badge Task',
+      priority: 2,
+      acceptance_criteria: ['Criterion one', 'Criterion two'],
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(acOnlyRes.ok).toBe(true);
-    const acOnly = (await acOnlyRes.json()).task;
 
-    const commentOnlyRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Comment Only Badge Task',
-        priority: 2,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const commentOnly = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Comment Only Badge Task',
+      priority: 2,
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(commentOnlyRes.ok).toBe(true);
-    const commentOnly = (await commentOnlyRes.json()).task;
-    await fetch(`${serverUrl}/api/v1/tasks/${commentOnly.id}/comments`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actor: { name: 'agent-1', type: 'agent' },
-        kind: 'progress',
-        body: 'Single comment',
-      }),
-    });
+    await postComment(`${serverUrl}`, `${commentOnly.id}`, 'progress', 'Single comment', { actor: { name: 'agent-1', type: 'agent' } });
 
     // -------------------------------------------------------------------------
     // Load the board and assert the per-card badges
@@ -435,30 +330,15 @@ test.describe('Web E2E test suite', () => {
     // -------------------------------------------------------------------------
     // Step 1: Seed 3 tasks in the project via API
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Relations & Claims Test Project',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Relations & Claims Test Project', { actor: { name: 'e2e-seed', type: 'agent' } });
 
     const makeTask = async (title: string) => {
-      const res = await fetch(`${serverUrl}/api/v1/tasks`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          project_id: project.id,
-          title,
-          priority: 2,
-          actor: { name: 'e2e-seed', type: 'agent' },
-        }),
-      });
-      expect(res.ok).toBe(true);
-      const data = await res.json();
+      const data = await apiJson(`${serverUrl}/api/v1/tasks`, { method: 'POST', body: {
+        project_id: project.id,
+        title,
+        priority: 2,
+        actor: { name: 'e2e-seed', type: 'agent' },
+      } });
       return data.task;
     };
 
@@ -594,60 +474,32 @@ test.describe('Web E2E test suite', () => {
     // -------------------------------------------------------------------------
     // Seed project with tasks
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Settings & Filter Project',
-        description: 'Testing project settings and filters',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Settings & Filter Project', { description: 'Testing project settings and filters', actor: { name: 'e2e-seed', type: 'agent' } });
 
     // Task 1: P0, assigned to alice, overdue
-    const t1Res = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Alpha Critical Task',
-        priority: 0,
-        assignee: { name: 'alice', type: 'human' },
-        due_at: '2020-01-01T00:00:00Z',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    await seedTask(`${serverUrl}`, project.id, {
+      title: 'Alpha Critical Task',
+      priority: 0,
+      assignee: { name: 'alice', type: 'human' },
+      due_at: '2020-01-01T00:00:00Z',
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(t1Res.ok).toBe(true);
 
     // Task 2: P3, assigned to bob, due future
-    const t2Res = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Beta Normal Task',
-        priority: 3,
-        assignee: { name: 'bob', type: 'agent' },
-        due_at: '2099-01-01T00:00:00Z',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    await seedTask(`${serverUrl}`, project.id, {
+      title: 'Beta Normal Task',
+      priority: 3,
+      assignee: { name: 'bob', type: 'agent' },
+      due_at: '2099-01-01T00:00:00Z',
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(t2Res.ok).toBe(true);
 
     // Task 3: P4, unassigned
-    const t3Res = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Gamma Low Task',
-        priority: 4,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    await seedTask(`${serverUrl}`, project.id, {
+      title: 'Gamma Low Task',
+      priority: 4,
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(t3Res.ok).toBe(true);
 
     // Load UI and select the project
     await page.goto(serverUrl);
@@ -822,17 +674,7 @@ test.describe('Web E2E test suite', () => {
     // wording, ordering, or format fails here.
 
     // Seed a fresh project (self-contained per repo convention).
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Priority Label Consistency Project',
-        description: 'Seeded for the filter/modal priority label parity regression test',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Priority Label Consistency Project', { description: 'Seeded for the filter/modal priority label parity regression test', actor: { name: 'e2e-seed', type: 'agent' } });
 
     // Load UI and select the seeded project via the real dropdown.
     await page.goto(serverUrl);
@@ -873,31 +715,14 @@ test.describe('Web E2E test suite', () => {
     // -------------------------------------------------------------------------
     // Seed project and task with 1 initial AC
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'AC Management Project',
-        description: 'Testing AC add, edit, delete, and toggle',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'AC Management Project', { description: 'Testing AC add, edit, delete, and toggle', actor: { name: 'e2e-seed', type: 'agent' } });
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Task with ACs',
-        priority: 2,
-        acceptance_criteria: ['Initial criterion 1'],
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const task = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Task with ACs',
+      priority: 2,
+      acceptance_criteria: ['Initial criterion 1'],
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(taskRes.ok).toBe(true);
-    const task = (await taskRes.json()).task;
 
     // Load UI and open the task detail drawer
     await page.goto(serverUrl);
@@ -923,9 +748,7 @@ test.describe('Web E2E test suite', () => {
     await expect(addInput).toHaveValue('');
 
     // Verify in backend get_task
-    const getRes1 = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`);
-    expect(getRes1.ok).toBe(true);
-    const taskDetail1 = await getRes1.json();
+    const taskDetail1 = await getTask(`${serverUrl}`, `${task.id}`);
     expect(taskDetail1.acceptance_criteria).toHaveLength(2);
     expect(taskDetail1.acceptance_criteria[1].seq).toBe(2);
     expect(taskDetail1.acceptance_criteria[1].text).toBe('Second criterion added via UI');
@@ -949,8 +772,7 @@ test.describe('Web E2E test suite', () => {
     await expect(drawer.getByText('Second criterion added via UI')).not.toBeVisible();
 
     // Verify backend get_task persists edited text
-    const getRes2 = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`);
-    const taskDetail2 = await getRes2.json();
+    const taskDetail2 = await getTask(`${serverUrl}`, `${task.id}`);
     expect(taskDetail2.acceptance_criteria[1].text).toBe('Second criterion edited and reworded');
 
     // -------------------------------------------------------------------------
@@ -964,8 +786,7 @@ test.describe('Web E2E test suite', () => {
     await expect(ac2Checkbox).toBeChecked();
 
     // Verify backend get_task has done=true and completed_by tracked
-    const getRes3 = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`);
-    const taskDetail3 = await getRes3.json();
+    const taskDetail3 = await getTask(`${serverUrl}`, `${task.id}`);
     expect(taskDetail3.acceptance_criteria[1].done).toBe(true);
     expect(taskDetail3.acceptance_criteria[1].completed_by).toBeDefined();
     expect(taskDetail3.acceptance_criteria[1].completed_at).toBeDefined();
@@ -973,8 +794,7 @@ test.describe('Web E2E test suite', () => {
     // Uncheck and verify cleared
     await ac2Checkbox.click();
     await expect(ac2Checkbox).not.toBeChecked();
-    const getRes4 = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`);
-    const taskDetail4 = await getRes4.json();
+    const taskDetail4 = await getTask(`${serverUrl}`, `${task.id}`);
     expect(taskDetail4.acceptance_criteria[1].done).toBe(false);
     expect(taskDetail4.acceptance_criteria[1].completed_by).toBeUndefined();
 
@@ -993,8 +813,7 @@ test.describe('Web E2E test suite', () => {
     await expect(drawer.getByText('Third criterion to delete')).not.toBeVisible();
 
     // Verify backend get_task no longer has criterion 3
-    const getRes5 = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`);
-    const taskDetail5 = await getRes5.json();
+    const taskDetail5 = await getTask(`${serverUrl}`, `${task.id}`);
     expect(taskDetail5.acceptance_criteria).toHaveLength(2);
     expect(taskDetail5.acceptance_criteria.map((x: any) => x.seq)).toEqual([1, 2]);
 
@@ -1012,31 +831,14 @@ test.describe('Web E2E test suite', () => {
     // -------------------------------------------------------------------------
     // Seed project and task with one UNCHECKED AC
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'AC Toggle Failure Project',
-        description: 'Seeded for the failed-AC-toggle e2e test',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'AC Toggle Failure Project', { description: 'Seeded for the failed-AC-toggle e2e test', actor: { name: 'e2e-seed', type: 'agent' } });
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Task for failed toggle',
-        priority: 2,
-        acceptance_criteria: ['Fails then succeeds'],
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const task = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Task for failed toggle',
+      priority: 2,
+      acceptance_criteria: ['Fails then succeeds'],
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(taskRes.ok).toBe(true);
-    const task = (await taskRes.json()).task;
 
     // Load UI and open the task detail drawer
     await page.goto(serverUrl);
@@ -1079,9 +881,7 @@ test.describe('Web E2E test suite', () => {
     // QA evidence for the ticket: reverted (unchecked) box + error toast in one shot.
     await page.screenshot({ path: path.join(testInfo.outputDir, 'ac-toggle-failure-reverted.png') });
 
-    const getRes1 = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`);
-    expect(getRes1.ok).toBe(true);
-    const detail1 = await getRes1.json();
+    const detail1 = await getTask(`${serverUrl}`, `${task.id}`);
     expect(detail1.acceptance_criteria[0].done).toBe(false);
     expect(detail1.acceptance_criteria[0].completed_by).toBeUndefined();
 
@@ -1092,8 +892,7 @@ test.describe('Web E2E test suite', () => {
     await box.click();
     await expect(box).toBeChecked();
 
-    const getRes2 = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`);
-    const detail2 = await getRes2.json();
+    const detail2 = await getTask(`${serverUrl}`, `${task.id}`);
     expect(detail2.acceptance_criteria[0].done).toBe(true);
     expect(detail2.acceptance_criteria[0].completed_by).toBeDefined();
 
@@ -1107,48 +906,22 @@ test.describe('Web E2E test suite', () => {
     // -------------------------------------------------------------------------
     // Seed project and task with 55 comments via API
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Thread Pagination Project',
-        description: 'Testing comment thread loading and live updates',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Thread Pagination Project', { description: 'Testing comment thread loading and live updates', actor: { name: 'e2e-seed', type: 'agent' } });
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Task with 55 Comments',
-        priority: 1,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const task = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Task with 55 Comments',
+      priority: 1,
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(taskRes.ok).toBe(true);
-    const task = (await taskRes.json()).task;
 
     // Seed 55 comments
     for (let i = 1; i <= 55; i++) {
       const pad = String(i).padStart(2, '0');
       const isAgent = i % 2 === 0;
-      const res = await fetch(`${serverUrl}/api/v1/tasks/${task.id}/comments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          actor: {
+      await postComment(`${serverUrl}`, `${task.id}`, i === 1 ? 'decision' : i % 2 === 0 ? 'progress' : 'note', `Comment body ${pad} of 55`, { actor: {
             name: isAgent ? `agent-${pad}` : `human-${pad}`,
             type: isAgent ? 'agent' : 'human',
-          },
-          kind: i === 1 ? 'decision' : i % 2 === 0 ? 'progress' : 'note',
-          body: `Comment body ${pad} of 55`,
-        }),
-      });
-      expect(res.ok).toBe(true);
+          } });
     }
 
     // -------------------------------------------------------------------------
@@ -1219,16 +992,7 @@ test.describe('Web E2E test suite', () => {
     // AC 3: Live updates via background poll without full page reload
     // -------------------------------------------------------------------------
     // Add comment 57 externally via API
-    const extCommentRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}/comments`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actor: { name: 'external-bot', type: 'agent' },
-        kind: 'handoff',
-        body: 'Comment body 57 posted externally via API',
-      }),
-    });
-    expect(extCommentRes.ok).toBe(true);
+    await postComment(`${serverUrl}`, `${task.id}`, 'handoff', 'Comment body 57 posted externally via API', { actor: { name: 'external-bot', type: 'agent' } });
 
     // Trigger pollTick in the running Alpine app (pollTick moved to the SSE module — Phase 2)
     await page.evaluate(async () => {
@@ -1253,15 +1017,7 @@ test.describe('Web E2E test suite', () => {
     page,
   }) => {
     // 1. Create a project via API
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actor: { name: 'admin', type: 'human' },
-        name: 'Realtime SSE Project',
-      }),
-    });
-    const proj = await projRes.json();
+    const proj = await seedProject(`${serverUrl}`, 'Realtime SSE Project', { actor: { name: 'admin', type: 'human' } });
 
     await page.goto(`${serverUrl}`);
     await selectProjectViaDropdown(page, proj.id);
@@ -1276,18 +1032,11 @@ test.describe('Web E2E test suite', () => {
     // AC 1: Realtime card / column updates without waiting for poll interval
     // -------------------------------------------------------------------------
     // Create task externally via API
-    const createRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actor: { name: 'agent-worker', type: 'agent' },
-        project_id: proj.id,
-        title: 'Task Created via API for SSE',
-        priority: 1,
-      }),
+    const task = await seedTask(`${serverUrl}`, proj.id, {
+      actor: { name: 'agent-worker', type: 'agent' },
+      title: 'Task Created via API for SSE',
+      priority: 1,
     });
-    expect(createRes.ok).toBe(true);
-    const { task } = await createRes.json();
 
     // Without polling tick or page reload, card appears in To Do column
     const todoCol = page.locator('section', { has: page.getByRole('heading', { name: 'To Do' }) });
@@ -1298,17 +1047,11 @@ test.describe('Web E2E test suite', () => {
     await expect(taskCard).toBeVisible({ timeout: 10000 });
 
     // Move task externally to doing via API
-    const moveRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actor: { name: 'agent-worker', type: 'agent' },
-        version: task.version,
-        status: 'doing',
-      }),
+    const moved = await patchTask(`${serverUrl}`, `${task.id}`, {
+      actor: { name: 'agent-worker', type: 'agent' },
+      version: task.version,
+      status: 'doing',
     });
-    expect(moveRes.ok).toBe(true);
-    const moved = await moveRes.json();
 
     // Card moves into Doing column in real time
     const doingCard = doingCol.locator('h3', { hasText: 'Task Created via API for SSE' });
@@ -1325,15 +1068,7 @@ test.describe('Web E2E test suite', () => {
     await expect(drawer.getByRole('heading', { level: 2 }).first()).toContainText('Task Created via API for SSE');
 
     // External agent claims the task via API
-    const claimRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actor: { name: 'agent-worker', type: 'agent' },
-      }),
-    });
-    expect(claimRes.ok).toBe(true);
-    const claimed = await claimRes.json();
+    const claimed = await claimTask(`${serverUrl}`, `${task.id}`, { actor: { name: 'agent-worker', type: 'agent' } });
 
     // Drawer reflects claim live
     const claimControls = drawer.locator('[role="group"][aria-label="Claim Controls"]');
@@ -1342,32 +1077,18 @@ test.describe('Web E2E test suite', () => {
     await expect(claimControls.getByRole('button', { name: 'Release', exact: true })).toBeVisible();
 
     // External agent posts a comment via API
-    const commentRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}/comments`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actor: { name: 'reviewer-agent', type: 'agent' },
-        kind: 'progress',
-        body: 'Realtime SSE comment arrived!',
-      }),
-    });
-    expect(commentRes.ok).toBe(true);
+    await postComment(`${serverUrl}`, `${task.id}`, 'progress', 'Realtime SSE comment arrived!', { actor: { name: 'reviewer-agent', type: 'agent' } });
 
     // Drawer displays comment live
     await expect(drawer.locator('text=Realtime SSE comment arrived!')).toBeVisible({ timeout: 10000 });
     await expect(drawer.getByText('reviewer-agent', { exact: true })).toBeVisible();
 
     // External agent moves task to done via API
-    const finishRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actor: { name: 'agent-worker', type: 'agent' },
-        version: claimed.version,
-        status: 'done',
-      }),
+    await patchTask(`${serverUrl}`, `${task.id}`, {
+      actor: { name: 'agent-worker', type: 'agent' },
+      version: claimed.version,
+      status: 'done',
     });
-    expect(finishRes.ok).toBe(true);
 
     // Drawer status dropdown reflects "Done" as active
     const statusGroup = drawer.locator('[role="group"][aria-label="Status"]');
@@ -1410,17 +1131,11 @@ test.describe('Web E2E test suite', () => {
 
     // Verify polling fallback works even while SSE is disconnected
     // Create another task via API while disconnected
-    const fallbackCreateRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actor: { name: 'agent-worker', type: 'agent' },
-        project_id: proj.id,
-        title: 'Task Created During Disconnected State',
-        priority: 2,
-      }),
+    await seedTask(`${serverUrl}`, proj.id, {
+      actor: { name: 'agent-worker', type: 'agent' },
+      title: 'Task Created During Disconnected State',
+      priority: 2,
     });
-    expect(fallbackCreateRes.ok).toBe(true);
 
     // Trigger timer pollTick fallback (module-routed — Phase 2)
     await page.evaluate(async () => {
@@ -1516,28 +1231,14 @@ test.describe('Web E2E test suite', () => {
 
     try {
       // 2. Create a project and task via API
-      const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          actor: { name: 'admin', type: 'human' },
-          name: 'OpenCode Test Project',
-        }),
-      });
-      const proj = await projRes.json();
+      const proj = await seedProject(`${serverUrl}`, 'OpenCode Test Project', { actor: { name: 'admin', type: 'human' } });
 
-      const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          actor: { name: 'admin', type: 'human' },
-          project_id: proj.id,
-          title: 'Implement Payment Gateway',
-          description: 'Needs integration with Stripe API',
-          acceptance_criteria: ['Stripe webhook handled', 'Checkout session created'],
-        }),
+      const task = await seedTask(`${serverUrl}`, proj.id, {
+        actor: { name: 'admin', type: 'human' },
+        title: 'Implement Payment Gateway',
+        description: 'Needs integration with Stripe API',
+        acceptance_criteria: ['Stripe webhook handled', 'Checkout session created'],
       });
-      const { task } = await taskRes.json();
 
       await page.goto(`${serverUrl}`);
       await selectProjectViaDropdown(page, proj.id);
@@ -1688,16 +1389,7 @@ test.describe('Web E2E test suite', () => {
     // -------------------------------------------------------------------------
     // Step 1: Seed a project with three tasks whose fields discriminate every sort
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Sorting Test Project',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Sorting Test Project', { actor: { name: 'e2e-seed', type: 'agent' } });
 
     const hourMs = 3600 * 1000;
     const iso = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
@@ -1707,13 +1399,8 @@ test.describe('Web E2E test suite', () => {
     const tick = () => new Promise((r) => setTimeout(r, 1100));
 
     const mkTask = async (body: Record<string, unknown>) => {
-      const res = await fetch(`${serverUrl}/api/v1/tasks`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: project.id, priority: 2, actor: { name: 'e2e-seed', type: 'agent' }, ...body }),
-      });
-      expect(res.ok).toBe(true);
-      return (await res.json()).task;
+      const resRow = await seedTask(`${serverUrl}`, project.id, { priority: 2, actor: { name: 'e2e-seed', type: 'agent' }, ...body });
+      return resRow;
     };
 
     const tAlpha = await mkTask({ title: 'Alpha', priority: 2, due_at: iso(48 * hourMs) });
@@ -1724,12 +1411,7 @@ test.describe('Web E2E test suite', () => {
     await tick();
 
     // Touch Gamma so it is the most-recently-updated task (created third AND updated last)
-    const touchRes = await fetch(`${serverUrl}/api/v1/tasks/${tGamma.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: { name: 'e2e-seed', type: 'agent' }, version: tGamma.version, description: 'Touched for sort test' }),
-    });
-    expect(touchRes.ok).toBe(true);
+    await patchTask(`${serverUrl}`, `${tGamma.id}`, { actor: { name: 'e2e-seed', type: 'agent' }, version: tGamma.version, description: 'Touched for sort test' });
 
     // -------------------------------------------------------------------------
     // Step 2: Open UI, select project, verify baseline server order (priority DESC)
@@ -1904,30 +1586,14 @@ test.describe('Web E2E test suite', () => {
     // Step 1: Seed a project + task via API so the board has content to render
     // after the connection recovers.
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Boot Failure Fixture',
-        description: 'Seeded for the boot-failure e2e test',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Boot Failure Fixture', { description: 'Seeded for the boot-failure e2e test', actor: { name: 'e2e-seed', type: 'agent' } });
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Survives the glitch',
-        description: 'Seeded so the board renders after Retry.',
-        priority: 2,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    await seedTask(`${serverUrl}`, project.id, {
+      title: 'Survives the glitch',
+      description: 'Seeded so the board renders after Retry.',
+      priority: 2,
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(taskRes.ok).toBe(true);
 
     // -------------------------------------------------------------------------
     // Step 2: Store the project id BEFORE page load (returning visitor) and make
@@ -1976,56 +1642,23 @@ test.describe('Web E2E test suite', () => {
 
   test('validates open blockers and acceptance criteria before transitioning to done', async ({ page }) => {
     // Step 1: Create project with a blocker and a dependent task that has ACs
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Done Gate Verification',
-        description: 'Verifies blocked and AC completion invariant',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Done Gate Verification', { description: 'Verifies blocked and AC completion invariant', actor: { name: 'e2e-seed', type: 'agent' } });
 
-    const blockerRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Prerequisite Blocker',
-        priority: 3,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const blocker = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Prerequisite Blocker',
+      priority: 3,
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(blockerRes.ok).toBe(true);
-    const blocker = (await blockerRes.json()).task;
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Guarded Work Task',
-        priority: 2,
-        acceptance_criteria: ['Must be tested in browser', 'Docs updated'],
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const task = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Guarded Work Task',
+      priority: 2,
+      acceptance_criteria: ['Must be tested in browser', 'Docs updated'],
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(taskRes.ok).toBe(true);
-    const task = (await taskRes.json()).task;
 
     // Relate: task is blocked-by blocker
-    const relRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}/relations`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        other_id: blocker.id,
-        kind: 'blocked-by',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(relRes.ok).toBe(true);
+    await relateTask(`${serverUrl}`, `${task.id}`, blocker.id, 'blocked-by', { actor: { name: 'e2e-seed', type: 'agent' } });
 
     // Step 2: Open project on board
     await page.addInitScript((id: string) => { localStorage.setItem('ravn.project', id); }, project.id);
@@ -2059,19 +1692,8 @@ test.describe('Web E2E test suite', () => {
     await expect(statusTrigger).toContainText('Doing');
 
     // Step 5: Resolve blocker via API (move blocker to doing then done)
-    const moveB1 = await fetch(`${serverUrl}/api/v1/tasks/${blocker.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: blocker.version, status: 'doing', actor: { name: 'e2e', type: 'agent' } }),
-    });
-    expect(moveB1.ok).toBe(true);
-    const bDoing = await moveB1.json();
-    const moveB2 = await fetch(`${serverUrl}/api/v1/tasks/${blocker.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: bDoing.version, status: 'done', actor: { name: 'e2e', type: 'agent' } }),
-    });
-    expect(moveB2.ok).toBe(true);
+    const bDoing = await patchTask(`${serverUrl}`, `${blocker.id}`, { version: blocker.version, status: 'doing', actor: { name: 'e2e', type: 'agent' } });
+    await patchTask(`${serverUrl}`, `${blocker.id}`, { version: bDoing.version, status: 'done', actor: { name: 'e2e', type: 'agent' } });
 
     // Step 6: Attempt to move to Done while ACs are incomplete -> rejected with the "incomplete acceptance criteria" invalid-input toast
     await statusTrigger.click();
@@ -2105,16 +1727,7 @@ test.describe('Web E2E test suite', () => {
     // Seed a project with one LONG task (30 paragraphs + 8 ACs) so the drawer
     // body far exceeds its viewport and genuinely overflows.
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Pinned Header Project',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'Pinned Header Project', { actor: { name: 'e2e-seed', type: 'agent' } });
 
     const longDescription = [
       '## Long task used to verify the pinned drawer header',
@@ -2126,19 +1739,13 @@ test.describe('Web E2E test suite', () => {
       ),
     ].join('\n');
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Long Task for Pinned Header',
-        description: longDescription,
-        priority: 2,
-        acceptance_criteria: Array.from({ length: 8 }, (_, i) => `Pinned header criterion ${i + 1}`),
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    await seedTask(`${serverUrl}`, project.id, {
+      title: 'Long Task for Pinned Header',
+      description: longDescription,
+      priority: 2,
+      acceptance_criteria: Array.from({ length: 8 }, (_, i) => `Pinned header criterion ${i + 1}`),
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(taskRes.ok).toBe(true);
 
     // -------------------------------------------------------------------------
     // Open the task drawer (modal skin at the default 1280x720 viewport)

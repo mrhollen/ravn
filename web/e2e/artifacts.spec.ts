@@ -4,6 +4,7 @@ import fs from 'fs'; // write upload source files + inspect server-side artifact
 import path from 'path';
 import zlib from 'zlib';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, getTask, attachArtifact, apiJson } from './seed';
 
 // E2E test suite for task 01M3WA51KRSQ1AKYSE9MZEJJ8P:
 // Artifacts: store file uploads on a mountable volume; images inline (click for bigger view),
@@ -58,56 +59,24 @@ function generatePng(w: number, h: number, r: number, g: number, b: number): Buf
 const PNG_BYTES = generatePng(180, 100, 56, 189, 248);
 
 async function seedProjectAndTask(serverUrl: string): Promise<{ projectId: string; taskId: string }> {
-  const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: `Artifacts E2E ${randomUUID()}`,
-      description: 'Project for artifact upload and display tests',
-      actor: { name: 'e2e-seed', type: 'agent' },
-    }),
-  });
-  expect(projRes.ok).toBe(true);
-  const project = await projRes.json();
+  const project = await seedProject(`${serverUrl}`, `Artifacts E2E ${randomUUID()}`, { description: 'Project for artifact upload and display tests', actor: { name: 'e2e-seed', type: 'agent' } });
 
-  const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      project_id: project.id,
-      title: 'Task with Artifacts',
-      description: 'Testing file upload, inline images, and back-compat',
-      priority: 3,
-      actor: { name: 'e2e-seed', type: 'agent' },
-    }),
-  });
-  expect(taskRes.ok).toBe(true);
-  const task = await taskRes.json();
+  const task = await apiJson(`${serverUrl}/api/v1/tasks`, { method: 'POST', body: {
+    project_id: project.id,
+    title: 'Task with Artifacts',
+    description: 'Testing file upload, inline images, and back-compat',
+    priority: 3,
+    actor: { name: 'e2e-seed', type: 'agent' },
+  } });
 
   // Attach back-compat artifacts: one URL and one filesystem path
-  const urlArtRes = await fetch(`${serverUrl}/api/v1/tasks/${task.task.id}/artifacts`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      kind: 'url',
+  await attachArtifact(`${serverUrl}`, `${task.task.id}`, { kind: 'url',
       ref: 'https://example.com/docs/spec.pdf',
-      summary: 'Legacy URL artifact',
-      actor: { name: 'e2e-seed', type: 'agent' },
-    }),
-  });
-  expect(urlArtRes.ok).toBe(true);
+      summary: 'Legacy URL artifact', }, { actor: { name: 'e2e-seed', type: 'agent' } });
 
-  const pathArtRes = await fetch(`${serverUrl}/api/v1/tasks/${task.task.id}/artifacts`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      kind: 'log',
+  await attachArtifact(`${serverUrl}`, `${task.task.id}`, { kind: 'log',
       ref: '/var/log/legacy.log',
-      summary: 'Legacy path artifact',
-      actor: { name: 'e2e-seed', type: 'agent' },
-    }),
-  });
-  expect(pathArtRes.ok).toBe(true);
+      summary: 'Legacy path artifact', }, { actor: { name: 'e2e-seed', type: 'agent' } });
 
   return { projectId: project.id, taskId: task.task.id };
 }
@@ -537,9 +506,7 @@ test.describe('artifacts storage, inline images and new-tab files', () => {
     await expect(artifactsSection.locator('text=Automated test execution logs')).toBeHidden();
 
     // Verify artifact record is deleted on server
-    const getTaskRes = await fetch(`${serverUrl}/api/v1/tasks/${taskId}`);
-    expect(getTaskRes.ok).toBe(true);
-    const taskData = await getTaskRes.json();
+    const taskData = await getTask(`${serverUrl}`, `${taskId}`);
     const found = taskData.artifacts.some((a: any) => a.id === uploadedArt.id);
     expect(found).toBe(false);
 

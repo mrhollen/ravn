@@ -16,6 +16,7 @@
 //    the expanded-state asserts below pin that invariant end-to-end.)
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask, apiJson } from './seed';
 
 const ACTOR = { name: 'e2e-aria-semantics-seed', type: 'agent' as const };
 const PROJECT_A = 'Aria Semantics Alpha'; // created first → boot auto-select
@@ -25,15 +26,6 @@ const AC_UNDID = 'Keep the board green'; // starts undone, no note → exact nam
 const AC_DONE = 'Ship the accessible name fix'; // pre-completed via REST
 const TITLE_TASK_TITLE = 'Title Fixture Task';
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 /** The new-project form bar (static markup under an x-show div). */
 function newProjectBar(page: import('@playwright/test').Page): import('@playwright/test').Locator {
@@ -64,30 +56,22 @@ test.describe('ARIA semantics (AC names, dynamic title, expanded states + decora
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const projA = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: PROJECT_A,
-      description: 'Seeded for the ARIA semantics e2e spec',
-      actor: ACTOR,
-    });
-    projectA = projA.id;
-    const projB = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: PROJECT_B,
-      description: 'Second project for title switch assertions',
-      actor: ACTOR,
-    });
-    projectB = projB.id;
+    const projA = await seedProject(`${serverUrl}`, PROJECT_A, { description: 'Seeded for the ARIA semantics e2e spec', actor: ACTOR });
+ projectA = projA.id;
+    const projB = await seedProject(`${serverUrl}`, PROJECT_B, { description: 'Second project for title switch assertions', actor: ACTOR });
+ projectB = projB.id;
 
     // Project A: the AC naming fixture with one pre-completed criterion (its
     // completion attribution must surface in the checkbox accessible name) and
     // one open criterion whose name must be EXACTLY its text.
-    const acTask = await postJson(`${serverUrl}/api/v1/tasks`, {
+    const acTask = await apiJson(`${serverUrl}/api/v1/tasks`, { method: 'POST', body: {
       project_id: projectA,
       title: AC_TASK_TITLE,
       priority: 2,
       acceptance_criteria: [AC_DONE, AC_UNDID],
       actor: ACTOR,
-    });
-    const acTaskId = acTask.task.id;
+    } });
+ const acTaskId = acTask.task.id;
     const completeRes = await fetch(
       `${serverUrl}/api/v1/tasks/${acTaskId}/acceptance-criteria/1`,
       {
@@ -99,13 +83,12 @@ test.describe('ARIA semantics (AC names, dynamic title, expanded states + decora
     expect(completeRes.ok).toBe(true);
 
     // Project B: a plain task for the title assertions.
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectB,
+    await seedTask(`${serverUrl}`, projectB, {
       title: TITLE_TASK_TITLE,
       priority: 2,
       actor: ACTOR,
     });
-  });
+ });
 
   // ------------------------------------------------------------------ Task A
 

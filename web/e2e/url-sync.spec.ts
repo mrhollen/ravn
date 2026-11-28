@@ -3,19 +3,11 @@
 
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown, expectProjectSelected } from './helpers';
+import { seedProject, seedTask, relateTask } from './seed';
 import path from 'path'; // path.join(testInfo.outputDir, …) for evidence screenshots
 
 const ACTOR = { name: 'e2e', type: 'human' as const };
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
-  return res.json();
-}
 
 test.describe('Board filters, sort, and project URL query sync (01M5XTAXGDEHFNKFGH9MTG65VK)', () => {
   let serverUrl = ''; // worker-scoped shared server (seeded once here; tests deep-link / select it)
@@ -31,51 +23,41 @@ test.describe('Board filters, sort, and project URL query sync (01M5XTAXGDEHFNKF
     serverUrl = sharedServerUrl;
 
     // Seed Project A with tasks
-    projA = await postJson(`${serverUrl}/api/v1/projects`, { name: 'URL Sync Alpha', actor: ACTOR });
-    taskA1 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projA.id,
-      title: 'Alpha Needle P4',
-      priority: 4,
-      actor: ACTOR,
-    })).task;
+    projA = await seedProject(`${serverUrl}`, 'URL Sync Alpha', { actor: ACTOR });
+ taskA1 = await seedTask(`${serverUrl}`, projA.id, {
+   title: 'Alpha Needle P4',
+   priority: 4,
+   actor: ACTOR,
+ });
 
-    taskA2 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projA.id,
+    taskA2 = await seedTask(`${serverUrl}`, projA.id, {
       title: 'Alpha Haystack P2',
       priority: 2,
       actor: ACTOR,
-    })).task;
+    });
 
-    taskA3 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projA.id,
+    taskA3 = await seedTask(`${serverUrl}`, projA.id, {
       title: 'Alpha Blocked P4',
       priority: 4,
       actor: ACTOR,
-    })).task;
-
-    // Make taskA3 blocked by taskA2
-    await postJson(`${serverUrl}/api/v1/tasks/${taskA3.id}/relations`, {
-      other_id: taskA2.id,
-      kind: 'blocked-by',
-      actor: ACTOR,
     });
 
-    // Seed Project B (second project) for the user-switch push/history test.
-    projB = await postJson(`${serverUrl}/api/v1/projects`, { name: 'URL Sync Beta', actor: ACTOR });
-    taskB1 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projB.id,
-      title: 'Beta Needle P4',
-      priority: 4,
-      actor: ACTOR,
-    })).task;
+    // Make taskA3 blocked by taskA2
+    await relateTask(`${serverUrl}`, `${taskA3.id}`, taskA2.id, 'blocked-by', { actor: ACTOR });
+ // Seed Project B (second project) for the user-switch push/history test.
+    projB = await seedProject(`${serverUrl}`, 'URL Sync Beta', { actor: ACTOR });
+ taskB1 = await seedTask(`${serverUrl}`, projB.id, {
+   title: 'Beta Needle P4',
+   priority: 4,
+   actor: ACTOR,
+ });
 
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projB.id,
+    await seedTask(`${serverUrl}`, projB.id, {
       title: 'Beta Haystack P2',
       priority: 2,
       actor: ACTOR,
     });
-  });
+ });
 
   test('direct URL load with project, priority, unblocked, and search initializes filters (AC2)', async ({ page }) => {
     // AC2: Navigate with query parameters

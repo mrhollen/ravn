@@ -10,26 +10,9 @@
 
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown, expectProjectSelected } from './helpers';
+import { seedProject, seedTask, patchTask, relateTask } from './seed';
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
-  return res.json();
-}
 
-async function patchJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`PATCH ${url} → ${res.status}`);
-  return res.json();
-}
 
 const ACTOR = { name: 'qa-tester', type: 'human' as const };
 
@@ -49,103 +32,70 @@ test.describe('Visual blocker indicators & parent epic progress on cards', () =>
     serverUrl = sharedServerUrl;
 
     // Create Project
-    project = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Blockers and Progress Project',
-      actor: ACTOR,
-    });
-
-    // Create Tasks for Blocker Indicator test
-    blockerTask1 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    project = await seedProject(`${serverUrl}`, 'Blockers and Progress Project', { actor: ACTOR });
+ // Create Tasks for Blocker Indicator test
+    blockerTask1 = await seedTask(`${serverUrl}`, project.id, {
       title: 'Database Schema Migration',
       priority: 1,
       actor: ACTOR,
-    })).task;
+    });
 
-    blockerTask2 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    blockerTask2 = await seedTask(`${serverUrl}`, project.id, {
       title: 'API Authentication Service',
       priority: 2,
       actor: ACTOR,
-    })).task;
+    });
 
-    blockedTask = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    blockedTask = await seedTask(`${serverUrl}`, project.id, {
       title: 'User Profile Dashboard',
       priority: 3,
       actor: ACTOR,
-    })).task;
+    });
 
     // Relate blockedTask to blockerTask1 and blockerTask2
-    await postJson(`${serverUrl}/api/v1/tasks/${blockedTask.id}/relations`, {
-      other_id: blockerTask1.id,
-      kind: 'blocked-by',
-      actor: ACTOR,
-    });
-    await postJson(`${serverUrl}/api/v1/tasks/${blockedTask.id}/relations`, {
-      other_id: blockerTask2.id,
-      kind: 'blocked-by',
-      actor: ACTOR,
-    });
-
-    // Create Tasks for Parent Epic Progress test
-    parentEpic = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    await relateTask(`${serverUrl}`, `${blockedTask.id}`, blockerTask1.id, 'blocked-by', { actor: ACTOR });
+ await relateTask(`${serverUrl}`, `${blockedTask.id}`, blockerTask2.id, 'blocked-by', { actor: ACTOR });
+ // Create Tasks for Parent Epic Progress test
+    parentEpic = await seedTask(`${serverUrl}`, project.id, {
       title: 'Security Hardening Epic',
       priority: 1,
       actor: ACTOR,
-    })).task;
+    });
 
-    subtask1 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    subtask1 = await seedTask(`${serverUrl}`, project.id, {
       title: 'Audit Password Hashing',
       priority: 2,
       actor: ACTOR,
-    })).task;
+    });
 
-    subtask2 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    subtask2 = await seedTask(`${serverUrl}`, project.id, {
       title: 'Rate Limit Login Route',
       priority: 2,
       actor: ACTOR,
-    })).task;
+    });
 
-    subtask3 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    subtask3 = await seedTask(`${serverUrl}`, project.id, {
       title: 'Add CSRF Protection Headers',
       priority: 2,
       actor: ACTOR,
-    })).task;
+    });
 
     // Relate subtasks to parentEpic
-    await postJson(`${serverUrl}/api/v1/tasks/${subtask1.id}/relations`, {
-      other_id: parentEpic.id,
-      kind: 'child',
-      actor: ACTOR,
-    });
-    await postJson(`${serverUrl}/api/v1/tasks/${subtask2.id}/relations`, {
-      other_id: parentEpic.id,
-      kind: 'child',
-      actor: ACTOR,
-    });
-    await postJson(`${serverUrl}/api/v1/tasks/${subtask3.id}/relations`, {
-      other_id: parentEpic.id,
-      kind: 'child',
-      actor: ACTOR,
-    });
-
-    // Mark subtask1 as Done so initial progress is 1/3
-    await patchJson(`${serverUrl}/api/v1/tasks/${subtask1.id}`, {
+    await relateTask(`${serverUrl}`, `${subtask1.id}`, parentEpic.id, 'child', { actor: ACTOR });
+ await relateTask(`${serverUrl}`, `${subtask2.id}`, parentEpic.id, 'child', { actor: ACTOR });
+ await relateTask(`${serverUrl}`, `${subtask3.id}`, parentEpic.id, 'child', { actor: ACTOR });
+ // Mark subtask1 as Done so initial progress is 1/3
+    await patchTask(`${serverUrl}`, `${subtask1.id}`, {
       actor: ACTOR,
       version: subtask1.version,
       status: 'doing',
     });
-    await patchJson(`${serverUrl}/api/v1/tasks/${subtask1.id}`, {
-      actor: ACTOR,
-      version: subtask1.version + 1,
-      status: 'done',
-    });
-  });
+ await patchTask(`${serverUrl}`, `${subtask1.id}`, {
+   actor: ACTOR,
+   version: subtask1.version + 1,
+   status: 'done',
+ });
+ });
 
   test('AC 1: Blocked task card displays prominent blocker badge with tooltip & interactive popover', async ({ page }) => {
     await page.goto(serverUrl);

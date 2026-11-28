@@ -1,15 +1,7 @@
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask } from './seed';
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 const SEED_ACTOR = { name: 'e2e-enhancements-seed', type: 'agent' };
 
@@ -23,21 +15,16 @@ test.describe('Task Modal Enhancements (Discard Confirmation & Double Column)', 
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Modal Enhancements E2E project',
-      description: 'Project for discard confirm and 2-column modal tests',
-      actor: SEED_ACTOR,
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, 'Modal Enhancements E2E project', { description: 'Project for discard confirm and 2-column modal tests', actor: SEED_ACTOR });
+ projectId = proj.id;
 
-    fixtureTask = await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    fixtureTask = await seedTask(`${serverUrl}`, projectId, {
       title: 'Modal Enhancements Fixture',
       description: 'Testing two-column modal view on large screens.',
       priority: 2,
       actor: SEED_ACTOR,
     });
-  });
+ });
 
   async function openBoard(page: import('@playwright/test').Page): Promise<void> {
     await page.goto(serverUrl);

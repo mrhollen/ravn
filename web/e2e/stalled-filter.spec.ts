@@ -14,6 +14,7 @@ import { test, expect } from './fixtures';
 import fs from 'fs'; // evidence screenshot dir (web/test-results/, gitignored)
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { seedProject, seedTask, claimTask } from './seed';
 
 // Kept for the evidence screenshot dir (web/test-results/, gitignored) below.
 const __filename = fileURLToPath(import.meta.url);
@@ -46,56 +47,29 @@ test.describe('Expired/stalled board alert and filter (01M5XSNR8VWZTP66GT7ABNSJC
     expect(uncaughtConsoleErrors).toEqual([]);
   });
 
-  async function postJson(url: string, body: unknown): Promise<any> {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
-    return res.json();
-  }
 
   /** Seed the shared project with one healthy doing task (default TTL lease),
    *  one stalled doing task (ttl_sec=1 lease, already lapsed by the time the
    *  page loads), and one todo bystander. Returns the project row. */
   async function seedStalledProject(): Promise<{ id: string }> {
-    const project = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: `Stalled E2E ${Date.now()}`,
-      description: 'Seeded for the expired/stalled filter spec',
-      actor: ACTOR,
-    });
-
-    // A: default 15-minute lease → ACTIVE for the whole suite.
-    const healthy = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    const project = await seedProject(`${serverUrl}`, `Stalled E2E ${Date.now()}`, { description: 'Seeded for the expired/stalled filter spec', actor: ACTOR });
+ // A: default 15-minute lease → ACTIVE for the whole suite.
+    const healthy = await seedTask(`${serverUrl}`, project.id, {
       title: HEALTHY_TITLE,
       description: 'Seeded healthy doing task',
       priority: 2,
       actor: ACTOR,
-    })).task;
-    const claimA = await fetch(`${serverUrl}/api/v1/tasks/${healthy.id}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: ACTOR }),
     });
-    expect(claimA.ok).toBe(true);
+    await claimTask(`${serverUrl}`, `${healthy.id}`, { actor: ACTOR });
 
     // B: ttl_sec=1 lease → genuinely EXPIRED ~1s after the claim response.
-    const stalled = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    const stalled = await seedTask(`${serverUrl}`, project.id, {
       title: STALLED_TITLE,
       description: 'Seeded stalled doing task',
       priority: 2,
       actor: ACTOR,
-    })).task;
-    const claimB = await fetch(`${serverUrl}/api/v1/tasks/${stalled.id}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: EXPIRED_ACTOR, ttl_sec: 1 }),
     });
-    expect(claimB.ok).toBe(true);
-    const leaseB = await claimB.json();
+    const leaseB = await claimTask(`${serverUrl}`, `${stalled.id}`, { actor: EXPIRED_ACTOR, ttl_sec: 1 });
     expect(leaseB.claimed_by?.name).toBe(EXPIRED_ACTOR.name);
 
     // DETERMINISM (flake policy): do NOT sleep until B crosses its real expiry.
@@ -106,14 +80,12 @@ test.describe('Expired/stalled board alert and filter (01M5XSNR8VWZTP66GT7ABNSJC
     // wall-clock pre-sleep, which is exactly what made this spec racy.
 
     // C: plain todo — never claimable into "stalled" by status alone.
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    await seedTask(`${serverUrl}`, project.id, {
       title: TODO_TITLE,
       priority: 2,
       actor: ACTOR,
     });
-
-    return project;
+ return project;
   }
 
   async function openProject(page: import('@playwright/test').Page, projectId: string): Promise<void> {
@@ -219,17 +191,13 @@ test.describe('Expired/stalled board alert and filter (01M5XSNR8VWZTP66GT7ABNSJC
 
   test('pill stays hidden on a project with no stalled tasks', async ({ page }) => {
     // Fresh project with only a todo task — zero stalled-expired by definition.
-    const project = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: `Stalled Free E2E ${Date.now()}`,
-      actor: ACTOR,
-    });
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
-      title: 'Fresh Todo Only Task',
-      priority: 2,
-      actor: ACTOR,
-    });
-    await openProject(page, project.id);
+    const project = await seedProject(`${serverUrl}`, `Stalled Free E2E ${Date.now()}`, { actor: ACTOR });
+ await seedTask(`${serverUrl}`, project.id, {
+   title: 'Fresh Todo Only Task',
+   priority: 2,
+   actor: ACTOR,
+ });
+ await openProject(page, project.id);
     await expect(page.locator('article')).toHaveCount(1);
 
     // Hidden — not merely zero-labeled.

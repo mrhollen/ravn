@@ -4,16 +4,8 @@
 //   AC3 — opening the menu does not shift the card or any sibling card's layout
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask } from './seed';
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 /** Locate a card's ⋮ trigger and open its move menu. */
 async function openCardMenu(page: import('@playwright/test').Page, title: string): Promise<void> {
@@ -32,27 +24,21 @@ test.describe('Card move menu (floating popover)', () => {
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Card Move Menu Project',
-      description: 'Seeded for the floating move-menu e2e spec',
-      actor: { name: 'e2e-card-menu-seed', type: 'agent' },
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, 'Card Move Menu Project', { description: 'Seeded for the floating move-menu e2e spec', actor: { name: 'e2e-card-menu-seed', type: 'agent' } });
+ projectId = proj.id;
 
     // Two todo cards so the column has a sibling BELOW the anchor card (AC3).
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    await seedTask(`${serverUrl}`, projectId, {
       title: 'CMM top card',
       priority: 2,
       actor: { name: 'e2e-card-menu-seed', type: 'agent' },
     });
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
-      title: 'CMM bottom card',
-      priority: 2,
-      actor: { name: 'e2e-card-menu-seed', type: 'agent' },
-    });
-  });
+ await seedTask(`${serverUrl}`, projectId, {
+   title: 'CMM bottom card',
+   priority: 2,
+   actor: { name: 'e2e-card-menu-seed', type: 'agent' },
+ });
+ });
 
   test('AC1: outside click dismisses the move menu; toggle and label clicks still behave', async ({ page }) => {
     await page.goto(serverUrl);

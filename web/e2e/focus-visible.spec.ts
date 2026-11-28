@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures';
 import { randomUUID } from 'crypto';
+import { seedProject } from './seed';
 
 // WCAG 2.4.7 focus-visible coverage for the .btn-primary / .btn-ghost ring fix
 // (Rävn task 01M3MMTFYQN962AS3ZFF384RRE). The CSS change adds
@@ -40,16 +41,7 @@ test.describe('Focus visible rings (WCAG 2.4.7)', () => {
     // Exactly ONE project: first visit auto-selects projects[0] (continueBoot),
     // which enables the otherwise-disabled "+ New task" header CTA. No tasks are
     // seeded — the board stays uncluttered for the evidence screenshots.
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: `Focus E2E ${randomUUID()}`,
-        description: 'Seeded for focus-visible e2e tests',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
+    await seedProject(`${serverUrl}`, `Focus E2E ${randomUUID()}`, { description: 'Seeded for focus-visible e2e tests', actor: { name: 'e2e-seed', type: 'agent' } });
   });
 
   test.beforeEach(async ({ page }) => {

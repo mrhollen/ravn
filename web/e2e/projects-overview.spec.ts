@@ -2,21 +2,15 @@ import { randomUUID } from 'crypto';
 import { AxeBuilder } from '@axe-core/playwright';
 import { test, expect, type Page } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { apiJson as sharedApiJson } from './seed';
 
 const SEED_ACTOR = { name: 'e2e-overview-seed', type: 'agent' as const };
 
+// Positional-arg convenience over the shared seed.ts primitive (keeps this
+// spec's existing `apiJson(url, method, body?, token?)` call sites unchanged).
 async function apiJson(url: string, method: string, body?: unknown, token?: string): Promise<any> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(url, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) {
-    throw new Error(`${method} ${url} failed (${res.status}): ${await res.text()}`);
-  }
-  return res.status === 204 ? undefined : res.json();
+  const m: 'GET' | 'POST' | 'PATCH' | 'PUT' = method as 'GET' | 'POST' | 'PATCH' | 'PUT';
+  return sharedApiJson(url, { method: m, ...(body !== undefined ? { body } : {}), ...(token ? { token } : {}) });
 }
 
 test.describe('Cross-project Progress Overview (/projects) (01M7XY9TGKCSV75PR672W21HEJ)', () => {

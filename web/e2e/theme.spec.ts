@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures';
 import { randomUUID } from 'crypto';
+import { seedProject, seedTask, claimTask } from './seed';
 
 // E2E coverage for the dark-theme task (AC1 toggle in header, AC2 high-contrast
 // dark surfaces on board/cards/modals/drawer, AC3 localStorage persistence).
@@ -40,31 +41,15 @@ function nearRgb(received: string, expected: readonly [number, number, number]):
 /** Seed a project + one task via the API and return the project id.
  *  The server enforces unique project names, so use a unique name per call. */
 async function seedBoard(serverUrl: string): Promise<string> {
-  const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: `Theme E2E ${randomUUID()}`,
-      description: 'Seeded for dark-theme e2e tests',
-      actor: { name: 'e2e-seed', type: 'agent' },
-    }),
-  });
-  expect(projRes.ok).toBe(true);
-  const project = await projRes.json();
+  const project = await seedProject(`${serverUrl}`, `Theme E2E ${randomUUID()}`, { description: 'Seeded for dark-theme e2e tests', actor: { name: 'e2e-seed', type: 'agent' } });
   expect(project.id).toBeTruthy();
 
-  const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      project_id: project.id,
-      title: 'Theme Card Task',
-      description: 'Used to verify dark card rendering',
-      priority: 2,
-      actor: { name: 'e2e-seed', type: 'agent' },
-    }),
+  await seedTask(`${serverUrl}`, project.id, {
+    title: 'Theme Card Task',
+    description: 'Used to verify dark card rendering',
+    priority: 2,
+    actor: { name: 'e2e-seed', type: 'agent' },
   });
-  expect(taskRes.ok).toBe(true);
   return project.id;
 }
 
@@ -391,38 +376,16 @@ test.describe('theme (dark mode)', () => {
 
   /** Seed + optionally claim a task so both lease states can be exercised. */
   async function seedClaimedTask(serverUrl: string): Promise<{ projectId: string; taskId: string }> {
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: `Contrast E2E ${randomUUID()}`,
-        description: 'Seeded for contrast-guard tests',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, `Contrast E2E ${randomUUID()}`, { description: 'Seeded for contrast-guard tests', actor: { name: 'e2e-seed', type: 'agent' } });
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Contrast Card Task',
-        description: 'Body text rendered in the detail drawer',
-        priority: 2,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    const task = await seedTask(`${serverUrl}`, project.id, {
+      title: 'Contrast Card Task',
+      description: 'Body text rendered in the detail drawer',
+      priority: 2,
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(taskRes.ok).toBe(true);
-    const task = (await taskRes.json()).task;
 
-    const claimRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: { name: 'e2e-seed', type: 'agent' } }),
-    });
-    expect(claimRes.ok).toBe(true);
+    await claimTask(`${serverUrl}`, `${task.id}`, { actor: { name: 'e2e-seed', type: 'agent' } });
     return { projectId: project.id, taskId: task.id };
   }
 

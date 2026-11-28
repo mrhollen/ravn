@@ -3,6 +3,7 @@ import { selectProjectViaDropdown } from './helpers';
 import fs from 'fs'; // evidence-dir mkdir for named AC3 screenshots (gitignored)
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { seedProject, seedTask } from './seed';
 
 // E2E coverage for the wide-GFM-table overflow fix:
 //   AC1 — rendered markdown tables are wrapped in an overflow-x-auto container
@@ -34,29 +35,14 @@ const TASK_TITLE = 'Wide Table Overflow Task';
 
 /** Seed a project + the one wide-table task via the API; return the project id. */
 async function seedWideTableProject(serverUrl: string): Promise<string> {
-  const pRes = await fetch(`${serverUrl}/api/v1/projects`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: `MD Table Overflow E2E ${Date.now()}`,
-      actor: { name: 'test', type: 'human' },
-    }),
-  });
-  expect(pRes.ok).toBe(true);
-  const proj = await pRes.json();
+  const proj = await seedProject(`${serverUrl}`, `MD Table Overflow E2E ${Date.now()}`, { actor: { name: 'test', type: 'human' } });
 
-  const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      project_id: proj.id,
-      title: TASK_TITLE,
-      description: WIDE_TABLE_MD,
-      priority: 2,
-      actor: { name: 'test', type: 'human' },
-    }),
+  await seedTask(`${serverUrl}`, proj.id, {
+    title: TASK_TITLE,
+    description: WIDE_TABLE_MD,
+    priority: 2,
+    actor: { name: 'test', type: 'human' },
   });
-  expect(taskRes.ok).toBe(true);
   return proj.id;
 }
 

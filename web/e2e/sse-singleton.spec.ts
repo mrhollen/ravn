@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { seedProject, seedTask } from './seed';
 
 /**
  * Ticket 01M3VJ5PQEAJ60B0QGPNZT8NKP — SSE singleton proof (E2E).
@@ -88,31 +89,15 @@ test.describe('SSE singleton (boot init idempotence)', () => {
     // -------------------------------------------------------------------------
     // Step 1: Seed a project + task via API so boot follows the success path.
     // -------------------------------------------------------------------------
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'SSE Singleton Project',
-        description: 'Seeded for the SSE singleton e2e proof',
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, 'SSE Singleton Project', { description: 'Seeded for the SSE singleton e2e proof', actor: { name: 'e2e-seed', type: 'agent' } });
     expect(project.id).toBeTruthy();
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: project.id,
-        title: 'Singleton Watch Task',
-        description: 'Present so the board renders content.',
-        priority: 1,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
+    await seedTask(`${serverUrl}`, project.id, {
+      title: 'Singleton Watch Task',
+      description: 'Present so the board renders content.',
+      priority: 1,
+      actor: { name: 'e2e-seed', type: 'agent' },
     });
-    expect(taskRes.ok).toBe(true);
 
     // -------------------------------------------------------------------------
     // Step 2: Boot the UI and wait until SSE reports connected.

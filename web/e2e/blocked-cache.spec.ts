@@ -11,18 +11,10 @@
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown, expectProjectSelected } from './helpers';
 import path from 'path';
+import { seedProject, seedTask, relateTask } from './seed';
 
 const ACTOR = { name: 'e2e', type: 'human' as const };
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
-  return res.json();
-}
 
 test.describe('Blocked-state cache never leaks across a project switch', () => {
   let serverUrl: string;
@@ -41,59 +33,45 @@ test.describe('Blocked-state cache never leaks across a project switch', () => {
     serverUrl = sharedServerUrl;
 
     // Project A: one task blocked-by another.
-    projA = await postJson(`${serverUrl}/api/v1/projects`, { name: 'Blocked Cache Alpha', actor: ACTOR });
-    blockerTaskA = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projA.id,
-      title: 'AC Blocker Task',
-      priority: 1,
-      actor: ACTOR,
-    })).task;
-    blockedTaskA = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projA.id,
+    projA = await seedProject(`${serverUrl}`, 'Blocked Cache Alpha', { actor: ACTOR });
+ blockerTaskA = await seedTask(`${serverUrl}`, projA.id, {
+   title: 'AC Blocker Task',
+   priority: 1,
+   actor: ACTOR,
+ });
+    blockedTaskA = await seedTask(`${serverUrl}`, projA.id, {
       title: 'AC Blocked Task',
       priority: 2,
       actor: ACTOR,
-    })).task;
-    await postJson(`${serverUrl}/api/v1/tasks/${blockedTaskA.id}/relations`, {
-      other_id: blockerTaskA.id,
-      kind: 'blocked-by',
-      actor: ACTOR,
     });
-
-    // Project B: plain tasks with no relations.
-    projB = await postJson(`${serverUrl}/api/v1/projects`, { name: 'Blocked Cache Beta', actor: ACTOR });
-    plainTaskB1 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projB.id,
-      title: 'Beta Plain Task One',
-      priority: 1,
-      actor: ACTOR,
-    })).task;
-    plainTaskB2 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projB.id,
+    await relateTask(`${serverUrl}`, `${blockedTaskA.id}`, blockerTaskA.id, 'blocked-by', { actor: ACTOR });
+ // Project B: plain tasks with no relations.
+    projB = await seedProject(`${serverUrl}`, 'Blocked Cache Beta', { actor: ACTOR });
+ plainTaskB1 = await seedTask(`${serverUrl}`, projB.id, {
+   title: 'Beta Plain Task One',
+   priority: 1,
+   actor: ACTOR,
+ });
+    plainTaskB2 = await seedTask(`${serverUrl}`, projB.id, {
       title: 'Beta Plain Task Two',
       priority: 2,
       actor: ACTOR,
-    })).task;
+    });
 
     // Project C: >100 tasks (105 tasks) where task 104 is blocked by task 0.
-    projC = await postJson(`${serverUrl}/api/v1/projects`, { name: 'Blocked Scale Gamma', actor: ACTOR });
-    const cTasks: any[] = [];
+    projC = await seedProject(`${serverUrl}`, 'Blocked Scale Gamma', { actor: ACTOR });
+ const cTasks: any[] = [];
     for (let i = 0; i < 105; i++) {
-      const created = (await postJson(`${serverUrl}/api/v1/tasks`, {
-        project_id: projC.id,
+      const created = await seedTask(`${serverUrl}`, projC.id, {
         title: i === 0 ? 'Gamma Blocker Root' : i === 104 ? 'Gamma Blocked High Index' : i === 5 ? 'Gamma Target Five' : `Gamma Task ${i}`,
         priority: 3,
         actor: ACTOR,
-      })).task;
+      });
       cTasks.push(created);
     }
     blockedTaskC104 = cTasks[104];
-    await postJson(`${serverUrl}/api/v1/tasks/${cTasks[104].id}/relations`, {
-      other_id: cTasks[0].id,
-      kind: 'blocked-by',
-      actor: ACTOR,
-    });
-  });
+    await relateTask(`${serverUrl}`, `${cTasks[104].id}`, cTasks[0].id, 'blocked-by', { actor: ACTOR });
+ });
 
   test('project B shows no blocked indicator from project A; the badge returns on switch back', async ({ page }) => {
     await page.goto(serverUrl);

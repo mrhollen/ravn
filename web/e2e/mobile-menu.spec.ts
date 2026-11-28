@@ -1,20 +1,12 @@
 import { test, expect } from './fixtures';
 import path from 'path';
+import { seedProject, seedTask } from './seed';
 
 // Small-phone viewport: 360px wide (narrower than the 375px mobile.spec.ts
 // reference width) with touch enabled — the AC reference class for the new
 // slide-down hamburger panel.
 const MOBILE_VIEWPORT = { width: 360, height: 812 };
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 test.describe('Mobile slide-down menu panel (360px)', () => {
   let serverUrl: string;
@@ -29,28 +21,22 @@ test.describe('Mobile slide-down menu panel (360px)', () => {
 
     // Seed one project (auto-selected on boot) + two cards so the board has
     // content to push down when the panel opens.
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Mobile Menu Project',
-      description: 'Seeded for the mobile slide-down panel e2e spec',
-      actor: { name: 'e2e-mobile-menu-seed', type: 'agent' },
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, 'Mobile Menu Project', { description: 'Seeded for the mobile slide-down panel e2e spec', actor: { name: 'e2e-mobile-menu-seed', type: 'agent' } });
+ projectId = proj.id;
 
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    await seedTask(`${serverUrl}`, projectId, {
       title: 'First card',
       description: 'Topmost To Do card — the element the panel must push down.',
       priority: 3,
       actor: { name: 'e2e-mobile-menu-seed', type: 'agent' },
     });
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
-      title: 'Second card',
-      description: 'Second To Do card.',
-      priority: 1,
-      actor: { name: 'e2e-mobile-menu-seed', type: 'agent' },
-    });
-  });
+ await seedTask(`${serverUrl}`, projectId, {
+   title: 'Second card',
+   description: 'Second To Do card.',
+   priority: 1,
+   actor: { name: 'e2e-mobile-menu-seed', type: 'agent' },
+ });
+ });
 
   test.afterEach(() => {
     expect(uncaughtConsoleErrors).toEqual([]);

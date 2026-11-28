@@ -42,6 +42,7 @@
 import { test, expect } from './fixtures';
 import { AxeBuilder } from '@axe-core/playwright';
 import { selectProjectViaDropdown, openNewProjectFromDropdown } from './helpers';
+import { seedProject, seedTask, claimTask, apiJson } from './seed';
 
 const ACTOR = { name: 'e2e-wcag-audit-seed', type: 'agent' as const };
 const PROJECT_NAME = 'WCAG Audit Project'; // only project → also the boot auto-select target
@@ -71,15 +72,6 @@ interface AxeResults {
   testEngine: { name: string; version: string };
 }
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}: ${await res.text()}`);
-  return res.json();
-}
 
 /** Format violations as a failure message: rule id + impact + target selectors. */
 function formatViolations(label: string, r: AxeResults): string {
@@ -144,17 +136,12 @@ test.describe('axe-core WCAG 2.1 AA audit (board / drawer / new-project form × 
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: PROJECT_NAME,
-      description: 'Seeded for the axe-core WCAG 2.1 AA audit spec',
-      actor: ACTOR,
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, PROJECT_NAME, { description: 'Seeded for the axe-core WCAG 2.1 AA audit spec', actor: ACTOR });
+ projectId = proj.id;
 
     // OVERDUE fixture: past due_at + top priority so it is the FIRST card in To
     // Do (its drawer shows the "Overdue:" text too) and two AC rows.
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    await seedTask(`${serverUrl}`, projectId, {
       title: OVERDUE_TITLE,
       description: 'Overdue fixture — board card + drawer render the visible Overdue badge.',
       priority: 4,
@@ -162,29 +149,22 @@ test.describe('axe-core WCAG 2.1 AA audit (board / drawer / new-project form × 
       acceptance_criteria: ['Ship the overdue text fix', 'Keep the badge legible in dark theme'],
       actor: ACTOR,
     });
-
-    // CLAIMED fixture: claim moves it to Doing; the claim badge + halo render.
-    const claimed = await postJson(`${serverUrl}/api/v1/tasks`, {
+ // CLAIMED fixture: claim moves it to Doing; the claim badge + halo render.
+    const claimed = await apiJson(`${serverUrl}/api/v1/tasks`, { method: 'POST', body: {
       project_id: projectId,
       title: CLAIMED_TITLE,
       priority: 3,
       actor: ACTOR,
-    });
-    const claimRes = await fetch(`${serverUrl}/api/v1/tasks/${claimed.task.id}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: ACTOR }),
-    });
-    expect(claimRes.ok).toBe(true);
+    } });
+ await claimTask(`${serverUrl}`, `${claimed.task.id}`, { actor: ACTOR });
 
     // PLAIN fixture: a quiet second To Do card.
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    await seedTask(`${serverUrl}`, projectId, {
       title: PLAIN_TITLE,
       priority: 2,
       actor: ACTOR,
     });
-  });
+ });
 
   test.beforeEach(async ({ page }) => {
     uncaughtConsoleErrors = [];

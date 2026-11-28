@@ -14,28 +14,11 @@
 // moves MSB Alpha/Bravo into Doing.
 import { test, expect, type Page } from './fixtures';
 import { expectProjectSelected } from './helpers';
+import { seedProject, seedTask, patchTask } from './seed';
 
 const SEED_ACTOR = { name: 'e2e-msb-seed', type: 'agent' as const };
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
 
-async function patchJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`PATCH ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 /** All VISIBLE kanban cards (scoped to the board grid, so drawer/modals never match). */
 function boardCards(page: Page) {
@@ -70,24 +53,17 @@ test.describe('Multi-select batch actions (01M5XTB04A8ZX1TX8ARYFG5D9F)', () => {
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'MSB Suite',
-      description: 'Seeded for the multi-select batch-action e2e spec',
-      actor: SEED_ACTOR,
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, 'MSB Suite', { description: 'Seeded for the multi-select batch-action e2e spec', actor: SEED_ACTOR });
+ projectId = proj.id;
 
     // All P2, no due dates → within a column the server returns creation order.
     const mk = async (title: string, assignee?: { name: string; type: 'human' | 'agent' }) =>
-      (
-        await postJson(`${serverUrl}/api/v1/tasks`, {
-          project_id: projectId,
+      await seedTask(`${serverUrl}`, projectId, {
           title,
           priority: 2,
           actor: SEED_ACTOR,
           ...(assignee ? { assignee } : {}),
-        })
-      ).task;
+        });
 
     // Four Todo cards the selection tests operate on…
     await mk('MSB Alpha');
@@ -96,12 +72,12 @@ test.describe('Multi-select batch actions (01M5XTB04A8ZX1TX8ARYFG5D9F)', () => {
     await mk('MSB Delta');
     // …one Doing card that carries a durable assignee (feeds the Owner dropdown)…
     const ownerOne = await mk('MSB Owner One', { name: 'msb-owner', type: 'agent' });
-    await patchJson(`${serverUrl}/api/v1/tasks/${ownerOne.id}`, { status: 'doing', version: ownerOne.version, actor: SEED_ACTOR });
-    // …and one Done card via the legal todo→doing→done chain.
+    await patchTask(`${serverUrl}`, `${ownerOne.id}`, { status: 'doing', version: ownerOne.version, actor: SEED_ACTOR });
+ // …and one Done card via the legal todo→doing→done chain.
     const omega = await mk('MSB Omega');
-    const omegaDoing = await patchJson(`${serverUrl}/api/v1/tasks/${omega.id}`, { status: 'doing', version: omega.version, actor: SEED_ACTOR });
-    await patchJson(`${serverUrl}/api/v1/tasks/${omega.id}`, { status: 'done', version: omegaDoing.version, actor: SEED_ACTOR });
-  });
+    const omegaDoing = await patchTask(`${serverUrl}`, `${omega.id}`, { status: 'doing', version: omega.version, actor: SEED_ACTOR });
+ await patchTask(`${serverUrl}`, `${omega.id}`, { status: 'done', version: omegaDoing.version, actor: SEED_ACTOR });
+ });
 
   test('AC1: the hover checkbox selects without opening the drawer; a plain click still opens it', async ({ page }) => {
     await page.goto(`${serverUrl}/?project=${projectId}`);

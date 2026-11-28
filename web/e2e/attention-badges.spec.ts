@@ -17,6 +17,7 @@ import { test, expect } from './fixtures';
 import fs from 'fs'; // evidence screenshot dir (web/test-results/, gitignored)
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { seedProject, seedTask, getTask, patchTask, postComment } from './seed';
 
 // Kept for the evidence screenshot dir (web/test-results/, gitignored) below.
 const __filename = fileURLToPath(import.meta.url);
@@ -50,33 +51,11 @@ test.describe('Question/handoff badges + Needs attention filter (01M5XTAYKJGP878
     expect(uncaughtConsoleErrors).toEqual([]);
   });
 
-  async function postJson(url: string, body: unknown): Promise<any> {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
-    return res.json();
-  }
 
-  async function patchJson(url: string, body: unknown): Promise<any> {
-    const res = await fetch(url, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`PATCH ${url} → ${res.status}`);
-    return res.json();
-  }
 
   async function addComment(taskId: string, kind: string, body: string): Promise<void> {
-    await postJson(`${serverUrl}/api/v1/tasks/${taskId}/comments`, {
-      actor: HUMAN_ACTOR,
-      kind,
-      body,
-    });
-  }
+    await postComment(`${serverUrl}`, `${taskId}`, kind, body, { actor: HUMAN_ACTOR });
+ }
 
   /** Seed the per-test project with four tasks exercising every branch of the
    *  needsAttention predicate on real server state:
@@ -87,65 +66,55 @@ test.describe('Question/handoff badges + Needs attention filter (01M5XTAYKJGP878
    *   - DONE_TITLE: a `question` comment, then moved to done — proves done
    *     tasks are excluded from badges AND the attention filter. */
   async function seedAttentionProject(): Promise<{ id: string }> {
-    const project = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: `Attention E2E ${Date.now()}`,
-      description: 'Seeded for the question/handoff badge + needs-attention spec',
-      actor: ACTOR,
-    });
-
-    const questionTask = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
-      title: QUESTION_TITLE,
-      description: 'Seeded task with a newest-question comment thread',
-      priority: 1,
-      actor: ACTOR,
-    })).task;
+    const project = await seedProject(`${serverUrl}`, `Attention E2E ${Date.now()}`, { description: 'Seeded for the question/handoff badge + needs-attention spec', actor: ACTOR });
+ const questionTask = await seedTask(`${serverUrl}`, project.id, {
+   title: QUESTION_TITLE,
+   description: 'Seeded task with a newest-question comment thread',
+   priority: 1,
+   actor: ACTOR,
+ });
     await addComment(questionTask.id, 'progress', 'Working on it…');
     await addComment(questionTask.id, 'question', 'Should the retry use exponential backoff or a fixed 5s delay?');
 
-    const handoffTask = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    const handoffTask = await seedTask(`${serverUrl}`, project.id, {
       title: HANDOFF_TITLE,
       description: 'Seeded task with a newest-handoff comment',
       priority: 2,
       actor: ACTOR,
-    })).task;
+    });
     await addComment(handoffTask.id, 'handoff', 'Phase 1 done — notes in the resume block, ready for review.');
 
-    const routineTask = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    const routineTask = await seedTask(`${serverUrl}`, project.id, {
       title: ROUTINE_TITLE,
       description: 'Seeded task with a routine comment only',
       priority: 2,
       actor: ACTOR,
-    })).task;
+    });
     await addComment(routineTask.id, 'progress', 'Routine status update.');
 
-    const doneTask = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: project.id,
+    const doneTask = await seedTask(`${serverUrl}`, project.id, {
       title: DONE_TITLE,
       description: 'Seeded task that finishes with an open question comment',
       priority: 2,
       actor: ACTOR,
-    })).task;
+    });
     await addComment(doneTask.id, 'question', 'Follow-up question that outlived the task.');
     // todo → done is NOT a legal transition — route through doing (same
     // convention as done-pagination-and-density.spec.ts#setStatus).
-    const fresh = await (await fetch(`${serverUrl}/api/v1/tasks/${doneTask.id}`)).json();
-    const doing = await patchJson(`${serverUrl}/api/v1/tasks/${doneTask.id}`, {
+    const fresh = await getTask(`${serverUrl}`, `${doneTask.id}`);
+    const doing = await patchTask(`${serverUrl}`, `${doneTask.id}`, {
       actor: ACTOR,
       version: fresh.version,
       status: 'doing',
     });
-    // Accept either the wrapped `{ task: … }` or a bare summary row shape.
+ // Accept either the wrapped `{ task: … }` or a bare summary row shape.
     const doingVersion = doing.task?.version ?? doing.version;
-    await patchJson(`${serverUrl}/api/v1/tasks/${doneTask.id}`, {
+    await patchTask(`${serverUrl}`, `${doneTask.id}`, {
       actor: ACTOR,
       version: doingVersion,
       status: 'done',
     });
-
-    return project;
+ return project;
   }
 
   async function openProject(page: import('@playwright/test').Page, projectId: string): Promise<void> {

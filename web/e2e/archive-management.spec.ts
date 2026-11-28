@@ -10,34 +10,17 @@
 
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown, expectProjectSelected } from './helpers';
+import { seedProject, seedTask, patchTask } from './seed';
 import path from 'path'; // path.join(testInfo.outputDir, …) for evidence screenshots
 
 const ACTOR = { name: 'e2e', type: 'human' as const };
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} → ${res.status}`);
-  return res.json();
-}
 
-async function patchJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`PATCH ${url} → ${res.status}`);
-  return res.json();
-}
 
 /** Complete a todo task via the legal todo→doing→done chain. */
 async function completeTask(serverUrl: string, t: any): Promise<void> {
-  const doing = await patchJson(`${serverUrl}/api/v1/tasks/${t.id}`, { status: 'doing', version: t.version, actor: ACTOR });
-  await patchJson(`${serverUrl}/api/v1/tasks/${t.id}`, { status: 'done', version: doing.version, actor: ACTOR });
+  const doing = await patchTask(`${serverUrl}`, `${t.id}`, { status: 'doing', version: t.version, actor: ACTOR });
+ await patchTask(`${serverUrl}`, `${t.id}`, { status: 'done', version: doing.version, actor: ACTOR });
 }
 
 /** All VISIBLE board cards (scoped to the kanban grid). */
@@ -57,14 +40,13 @@ test.describe('Task archive management (01M5XSNN2KA876TR0QGE79YFPT)', () => {
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    project = (await postJson(`${serverUrl}/api/v1/projects`, { name: 'Archive Suite', actor: ACTOR }));
+    project = (await seedProject(`${serverUrl}`, 'Archive Suite', { actor: ACTOR }));
     const mk = async (title: string) =>
-      (await postJson(`${serverUrl}/api/v1/tasks`, {
-        project_id: project.id,
+      await seedTask(`${serverUrl}`, project.id, {
         title,
         description: 'archive suite seed task',
         actor: ACTOR,
-      })).task;
+      });
 
     // Live board at boot: 2 todo, 1 doing, 2 done. Tests mutate this shared set
     // in FILE ORDER (see the numbered steps inside each test).
@@ -74,8 +56,8 @@ test.describe('Task archive management (01M5XSNN2KA876TR0QGE79YFPT)', () => {
     // ONE legal hop only: todo→doing. A second doing→done hop would succeed too
     // and silently add a 3rd done task, breaking the exact "Archive all done (2)"
     // counts below — Moving Gamma must STAY in doing for the AC3 restore check.
-    await patchJson(`${serverUrl}/api/v1/tasks/${gamma.id}`, { status: 'doing', version: gamma.version, actor: ACTOR });
-    for (const title of ['Bulk One', 'Bulk Two']) {
+    await patchTask(`${serverUrl}`, `${gamma.id}`, { status: 'doing', version: gamma.version, actor: ACTOR });
+ for (const title of ['Bulk One', 'Bulk Two']) {
       const t = await mk(title);
       await completeTask(serverUrl, t);
     }
@@ -284,10 +266,9 @@ test.describe('Archived-project restore section (01M5XSNN2KA876TR0QGE79YFPT)', (
     // projects on the shared worker DB. So this describe opts into `isolatedServer`.
     const serverUrl = isolatedServer.url;
 
-    await postJson(`${serverUrl}/api/v1/projects`, { name: 'Alpha Keep', actor: ACTOR });
-    const beta = await postJson(`${serverUrl}/api/v1/projects`, { name: 'Beta Archive', actor: ACTOR });
-
-    await page.goto(serverUrl);
+    await seedProject(`${serverUrl}`, 'Alpha Keep', { actor: ACTOR });
+ const beta = await seedProject(`${serverUrl}`, 'Beta Archive', { actor: ACTOR });
+ await page.goto(serverUrl);
     // Start on Beta (the archive target).
     await selectProjectViaDropdown(page, beta.id);
     await expectProjectSelected(page, 'Beta Archive');

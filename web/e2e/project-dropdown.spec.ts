@@ -9,21 +9,10 @@
 import { test, expect } from './fixtures';
 import path from 'path';
 import { openNewProjectFromDropdown, selectProjectViaDropdown } from './helpers';
-
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
+import { apiJson, seedProject, seedTask } from './seed';
 
 async function listProjects(serverUrl: string): Promise<{ total: number; projects: { id: string; name: string }[] }> {
-  const res = await fetch(`${serverUrl}/api/v1/projects`);
-  if (!res.ok) throw new Error(`GET projects failed: ${res.status}`);
-  return res.json();
+  return apiJson(`${serverUrl}/api/v1/projects`);
 }
 
 test.describe('Projects dropdown (custom control)', () => {
@@ -37,20 +26,17 @@ test.describe('Projects dropdown (custom control)', () => {
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const alpha = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Alpha Project',
+    const alpha = await seedProject(serverUrl, 'Alpha Project', {
       description: 'Seeded with one task for the dropdown spec',
       actor: { name: 'e2e-dd-seed', type: 'agent' },
     });
-    const beta = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Beta Project',
+    const beta = await seedProject(serverUrl, 'Beta Project', {
       actor: { name: 'e2e-dd-seed', type: 'agent' },
     });
     alphaId = alpha.id;
     betaId = beta.id;
     // One task in Alpha so its option label carries real counts.
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: alphaId,
+    await seedTask(serverUrl, alphaId, {
       title: 'Alpha Seed Task',
       priority: 2,
       actor: { name: 'e2e-dd-seed', type: 'agent' },

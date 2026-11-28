@@ -13,6 +13,7 @@
 //     claimed-task badge while keeping every status indicator legible/static.
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask, claimTask, relateTask } from './seed';
 
 const ACTOR = { name: 'e2e-touch-motion', type: 'agent' as const };
 const TASK_TITLE = 'Touch Motion A11y Task';
@@ -39,33 +40,17 @@ test.describe('pointer-coarse touch targets + prefers-reduced-motion', () => {
   /** Seed a project with one task carrying an AC (drawer Edit/✕ rows) that is
    *  blocked-by a second task (drawer relation row + Remove button). */
   async function seed(): Promise<{ projectId: string }> {
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: `Touch Motion ${Date.now()}`, actor: ACTOR }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, `Touch Motion ${Date.now()}`, { actor: ACTOR });
 
     const makeTask = async (title: string, acceptance_criteria?: string[]) => {
-      const res = await fetch(`${serverUrl}/api/v1/tasks`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: project.id, title, priority: 2, actor: ACTOR, acceptance_criteria }),
-      });
-      expect(res.ok).toBe(true);
-      return (await res.json()).task;
+      const resRow = await seedTask(`${serverUrl}`, project.id, { title, priority: 2, actor: ACTOR, acceptance_criteria });
+      return resRow;
     };
 
     const task = await makeTask(TASK_TITLE, ['Criterion sized for touch']);
     const blocker = await makeTask(BLOCKER_TITLE);
 
-    const relRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}/relations`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ other_id: blocker.id, kind: 'blocked-by', actor: ACTOR }),
-    });
-    expect(relRes.ok).toBe(true);
+    await relateTask(`${serverUrl}`, `${task.id}`, blocker.id, 'blocked-by', { actor: ACTOR });
 
     return { projectId: project.id };
   }
@@ -169,29 +154,12 @@ test.describe('pointer-coarse touch targets + prefers-reduced-motion', () => {
   });
 
   test('prefers-reduced-motion: SSE halo stops (solid dot stays) and the claim pulse freezes', async ({ browser }) => {
-    const projRes = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: `Reduced Motion ${Date.now()}`, actor: ACTOR }),
-    });
-    expect(projRes.ok).toBe(true);
-    const project = await projRes.json();
+    const project = await seedProject(`${serverUrl}`, `Reduced Motion ${Date.now()}`, { actor: ACTOR });
 
-    const taskRes = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project_id: project.id, title: 'Reduced Motion Claim Task', priority: 2, actor: ACTOR }),
-    });
-    expect(taskRes.ok).toBe(true);
-    const task = (await taskRes.json()).task;
+    const task = await seedTask(`${serverUrl}`, project.id, { title: 'Reduced Motion Claim Task', priority: 2, actor: ACTOR });
 
     // Default 15-minute lease → ACTIVE throughout the test.
-    const claimRes = await fetch(`${serverUrl}/api/v1/tasks/${task.id}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: ACTOR }),
-    });
-    expect(claimRes.ok).toBe(true);
+    await claimTask(`${serverUrl}`, `${task.id}`, { actor: ACTOR });
 
     /** Wait until the live SSE stream reports connected (real server, no mocks). */
     const waitSseConnected = (page: import('@playwright/test').Page) =>

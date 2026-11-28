@@ -10,27 +10,9 @@
 // pattern board.spec.ts uses for its failure/retry tests) — no fake timers.
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask } from './seed';
 
 const actor = { name: 'e2e-seed', type: 'agent' };
-
-async function seedProject(serverUrl: string, name: string): Promise<any> {
-  const res = await fetch(`${serverUrl}/api/v1/projects`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, actor }),
-  });
-  expect(res.ok).toBe(true);
-  return res.json();
-}
-
-async function seedTask(serverUrl: string, projectId: string, title: string): Promise<void> {
-  const res = await fetch(`${serverUrl}/api/v1/tasks`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project_id: projectId, title, priority: 2, actor }),
-  });
-  expect(res.ok).toBe(true);
-}
 
 // zinc palette reference values (Tailwind v4) as sRGB triples — same
 // convention theme.spec.ts uses for its surface assertions.
@@ -102,7 +84,7 @@ test.describe('Board loading skeleton', () => {
     page,
   }) => {
     const project = await seedProject(serverUrl, 'Skel Boot Project');
-    await seedTask(serverUrl, project.id, 'Alpha Skel Card');
+    await seedTask(serverUrl, project.id, { title: 'Alpha Skel Card', priority: 2 });
 
     // Delay EVERY board GET (any project) while the request is in flight — the
     // boot continuation's loadBoard lands inside this window. Intentional pacing
@@ -134,9 +116,9 @@ test.describe('Board loading skeleton', () => {
     page,
   }) => {
     const projectA = await seedProject(serverUrl, 'Skel Switch A');
-    await seedTask(serverUrl, projectA.id, 'Alpha Switch Card');
+    await seedTask(serverUrl, projectA.id, { title: 'Alpha Switch Card', priority: 2 });
     const projectB = await seedProject(serverUrl, 'Skel Switch B');
-    await seedTask(serverUrl, projectB.id, 'Beta Switch Card');
+    await seedTask(serverUrl, projectB.id, { title: 'Beta Switch Card', priority: 2 });
 
     await page.goto(serverUrl);
     // Boot auto-selects the first project; drive to A explicitly so the switch
@@ -179,7 +161,7 @@ test.describe('Board loading skeleton', () => {
     // run shape (shared or standalone DB), keeping the skeleton up.
     await seedProject(serverUrl, 'Skel Theme Decoy');
     const project = await seedProject(serverUrl, 'Skel Theme Project');
-    await seedTask(serverUrl, project.id, 'Gamma Skel Card');
+    await seedTask(serverUrl, project.id, { title: 'Gamma Skel Card', priority: 2 });
 
     // Hold EVERY board fetch long enough to capture BOTH theme variants while a
     // skeleton is up. Intentional pacing (simulated API latency via route

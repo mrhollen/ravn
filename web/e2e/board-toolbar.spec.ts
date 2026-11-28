@@ -1,18 +1,10 @@
 import { test, expect } from './fixtures';
 import { AxeBuilder } from '@axe-core/playwright';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask, claimTask } from './seed';
 
 const ACTOR = { name: 'e2e-toolbar', type: 'agent' as const };
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}: ${await res.text()}`);
-  return res.json();
-}
 
 test.describe('Board toolbar declutter & Display popover (AC1-AC4)', () => {
   let serverUrl = '';
@@ -22,48 +14,31 @@ test.describe('Board toolbar declutter & Display popover (AC1-AC4)', () => {
 
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Toolbar Declutter Project',
-      description: 'Seeded for board-toolbar E2E tests',
-      actor: ACTOR,
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, 'Toolbar Declutter Project', { description: 'Seeded for board-toolbar E2E tests', actor: ACTOR });
+ projectId = proj.id;
 
     // Seed a claimed task that immediately shows as expired/stalled so the
     // stalled-alert-pill is rendered alongside the Tier-2 toolbar controls.
-    const t1 = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    const t1 = await seedTask(`${serverUrl}`, projectId, {
       title: 'Stalled Toolbar Task',
       priority: 3,
       actor: ACTOR,
-    })).task;
-    const claimRes = await fetch(`${serverUrl}/api/v1/tasks/${t1.id}/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: ACTOR, ttl_sec: 1 }),
     });
-    expect(claimRes.ok).toBe(true);
+    await claimTask(`${serverUrl}`, `${t1.id}`, { actor: ACTOR, ttl_sec: 1 });
 
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    await seedTask(`${serverUrl}`, projectId, {
       title: 'Active Toolbar Task',
       priority: 2,
       actor: ACTOR,
     });
-
-    const cleanProj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Toolbar Clean Audit Project',
-      description: 'Seeded for WCAG audit with Display popover open',
-      actor: ACTOR,
-    });
-    cleanProjectId = cleanProj.id;
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: cleanProjectId,
+ const cleanProj = await seedProject(`${serverUrl}`, 'Toolbar Clean Audit Project', { description: 'Seeded for WCAG audit with Display popover open', actor: ACTOR });
+ cleanProjectId = cleanProj.id;
+    await seedTask(`${serverUrl}`, cleanProjectId, {
       title: 'Clean Audit Task',
       priority: 2,
       actor: ACTOR,
     });
-  });
+ });
 
   test.beforeEach(async ({ page }) => {
     uncaughtErrors = [];

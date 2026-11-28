@@ -16,17 +16,9 @@
 // Self-contained: ephemeral ravn-server on a random high port + temp DB,
 // serving the pre-built web/dist (mirrors project-dropdown.spec.ts).
 import { test, expect } from './fixtures';
+import { seedProject, seedTask } from './seed';
 import path from 'path'; // path.join(testInfo.outputDir, …) for evidence screenshots
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 function hasDarkClass(page: import('@playwright/test').Page) {
   return page.evaluate(() => document.documentElement.classList.contains('dark'));
@@ -49,18 +41,13 @@ test.describe('Consolidated header settings menu', () => {
 
     // One project so the app has a board on load (no new-project bar). Header-menu
     // assertions are independent of WHICH project is selected, so no explicit select.
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Header Menu Project',
-      description: 'Seeded for the header settings menu e2e spec',
-      actor: { name: 'e2e-hm-seed', type: 'agent' },
-    });
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: proj.id,
-      title: 'Header Menu Seed Task',
-      priority: 2,
-      actor: { name: 'e2e-hm-seed', type: 'agent' },
-    });
-  });
+    const proj = await seedProject(`${serverUrl}`, 'Header Menu Project', { description: 'Seeded for the header settings menu e2e spec', actor: { name: 'e2e-hm-seed', type: 'agent' } });
+ await seedTask(`${serverUrl}`, proj.id, {
+   title: 'Header Menu Seed Task',
+   priority: 2,
+   actor: { name: 'e2e-hm-seed', type: 'agent' },
+ });
+ });
 
   test.beforeEach(async () => {
     uncaughtConsoleErrors = [];

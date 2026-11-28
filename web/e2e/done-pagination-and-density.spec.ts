@@ -1,6 +1,7 @@
 import { test, expect } from './fixtures';
 import path from 'path'; // path.join(testInfo.outputDir, …) for evidence screenshots
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask, getTask, patchTask } from './seed';
 
 // E2E coverage for Rävn task 01M5XT8TFD7CJFZB4502WEGD7E:
 // - AC1: Done column caps initial rendered cards to 20 and provides Show more / Show all / Collapse controls
@@ -32,69 +33,26 @@ test.describe('Done column pagination and card density', () => {
     expect(uncaughtConsoleErrors).toEqual([]);
   });
 
-  async function seedProject(name: string): Promise<{ id: string }> {
-    const res = await fetch(`${serverUrl}/api/v1/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, actor: { name: 'e2e-seed', type: 'agent' } }),
-    });
-    expect(res.ok).toBe(true);
-    const project = await res.json();
-    return project;
-  }
-
-  async function seedTask(projectId: string, title: string): Promise<{ id: string; version: number }> {
-    const res = await fetch(`${serverUrl}/api/v1/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: projectId,
-        title,
-        actor: { name: 'e2e-seed', type: 'agent' },
-      }),
-    });
-    expect(res.ok).toBe(true);
-    const task = (await res.json()).task;
-    return task;
-  }
-
   async function setStatus(taskId: string, status: 'doing' | 'done'): Promise<void> {
-    const getRes = await fetch(`${serverUrl}/api/v1/tasks/${taskId}`);
-    const task = await getRes.json();
+    const task = await getTask(`${serverUrl}`, `${taskId}`);
     if (status === 'done') {
-      const resDoing = await fetch(`${serverUrl}/api/v1/tasks/${taskId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          actor: { name: 'e2e-seed', type: 'agent' },
-          version: task.version,
-          status: 'doing',
-        }),
+      const doingJson = await patchTask(`${serverUrl}`, `${taskId}`, {
+        actor: { name: 'e2e-seed', type: 'agent' },
+        version: task.version,
+        status: 'doing',
       });
-      expect(resDoing.ok).toBe(true);
-      const doingJson = await resDoing.json();
       const versionDoing = doingJson.task?.version ?? doingJson.version;
-      const resDone = await fetch(`${serverUrl}/api/v1/tasks/${taskId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          actor: { name: 'e2e-seed', type: 'agent' },
-          version: versionDoing,
-          status: 'done',
-        }),
+      await patchTask(`${serverUrl}`, `${taskId}`, {
+        actor: { name: 'e2e-seed', type: 'agent' },
+        version: versionDoing,
+        status: 'done',
       });
-      expect(resDone.ok).toBe(true);
     } else {
-      const res = await fetch(`${serverUrl}/api/v1/tasks/${taskId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          actor: { name: 'e2e-seed', type: 'agent' },
-          version: task.version,
-          status,
-        }),
+      await patchTask(`${serverUrl}`, `${taskId}`, {
+        actor: { name: 'e2e-seed', type: 'agent' },
+        version: task.version,
+        status,
       });
-      expect(res.ok).toBe(true);
     }
   }
 
@@ -104,13 +62,13 @@ test.describe('Done column pagination and card density', () => {
   }
 
   test('AC1: Done column caps initial rendered cards to 20, supports Show more, Show all and Collapse', async ({ page }, testInfo) => {
-    const project = await seedProject('Done Pagination Project');
+    const project = await seedProject(serverUrl, 'Done Pagination Project');
     // Seed 2 todo tasks and 25 done tasks
-    await seedTask(project.id, 'To Do Task 1');
-    await seedTask(project.id, 'To Do Task 2');
+    await seedTask(serverUrl, project.id, { title: 'To Do Task 1' });
+    await seedTask(serverUrl, project.id, { title: 'To Do Task 2' });
 
     for (let i = 1; i <= 25; i++) {
-      const t = await seedTask(project.id, `Completed Task ${String(i).padStart(2, '0')}`);
+      const t = await seedTask(serverUrl, project.id, { title: `Completed Task ${String(i).padStart(2, '0')}` });
       await setStatus(t.id, 'done');
     }
 
@@ -173,8 +131,8 @@ test.describe('Done column pagination and card density', () => {
   });
 
   test('AC2 & AC3: Card density toggle switches Comfortable vs Compact, reduces card height, and persists across reloads', async ({ page }, testInfo) => {
-    const project = await seedProject('Card Density Project');
-    await seedTask(project.id, 'Spacious Task with Detailed Title for Density Testing');
+    const project = await seedProject(serverUrl, 'Card Density Project');
+    await seedTask(serverUrl, project.id, { title: 'Spacious Task with Detailed Title for Density Testing' });
     await openProject(page, project.id);
 
     const card = page.locator('article', { hasText: 'Spacious Task with Detailed Title' });

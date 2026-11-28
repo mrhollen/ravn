@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask, getTask, patchTask, postComment, apiJson } from './seed';
 
 // CI hero screenshot: renders the Rävn board in an attractive, populated state
 // (dark theme) and writes ONE canonical image to the stable path CI uploads —
@@ -28,60 +29,27 @@ const HERO_SCREENSHOT_ABS = path.resolve(__dirname, '..', 'test-results', 'hero.
 const SEED_ACTOR = { name: 'hero-seed', type: 'agent' };
 
 /** Small REST helpers (server runs with RAVN_TOKEN='' → zero-config local mode). */
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed (${res.status}): ${await res.text()}`);
-  return res.json();
-}
 
-async function patchJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`PATCH ${url} failed (${res.status}): ${await res.text()}`);
-  return res.json();
-}
 
-async function getJson(url: string): Promise<any> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`GET ${url} failed (${res.status}): ${await res.text()}`);
-  return res.json();
-}
-
-/** Create a task via REST and return the fresh task row (carries .id/.version). */
-async function seedTask(projectId: string, fields: Record<string, unknown>): Promise<any> {
-  const data = await postJson(`${serverUrl}/api/v1/tasks`, {
-    project_id: projectId,
-    actor: SEED_ACTOR,
-    ...fields,
-  });
-  return data.task;
-}
 
 /** Version-guarded status move: re-reads the row first so the optimistic-
  *  concurrency version is always fresh (the done transition also requires all
  *  ACs complete — seed ACs are therefore finished BEFORE this call). */
 async function setStatus(taskId: string, status: 'doing' | 'done'): Promise<void> {
-  const task = await getJson(`${serverUrl}/api/v1/tasks/${taskId}`);
-  await patchJson(`${serverUrl}/api/v1/tasks/${taskId}`, {
-    actor: SEED_ACTOR,
-    version: task.version,
-    status,
-  });
+  const task = await getTask(`${serverUrl}`, `${taskId}`);
+ await patchTask(`${serverUrl}`, `${taskId}`, {
+   actor: SEED_ACTOR,
+   version: task.version,
+   status,
+ });
 }
 
 /** Mark one acceptance criterion (1-based seq) complete. */
 async function completeAc(taskId: string, seq: number): Promise<void> {
-  await patchJson(`${serverUrl}/api/v1/tasks/${taskId}/acceptance-criteria/${seq}`, {
+  await apiJson(`${serverUrl}/api/v1/tasks/${taskId}/acceptance-criteria/${seq}`, { method: 'PATCH', body: {
     actor: SEED_ACTOR,
     done: true,
-  });
+  } });
 }
 
 // Mutable per-run state at module scope so the REST helpers above (which are
@@ -124,31 +92,27 @@ test.describe('hero screenshot (CI artifact web/test-results/hero.png)', () => {
     // -------------------------------------------------------------------------
     // Step 1: seed one project + six fixed tasks via REST (no auth — empty token)
     // -------------------------------------------------------------------------
-    const projRes = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Rävn',
-      description: '',
-      actor: SEED_ACTOR,
-    });
-    expect(projRes.id).toBeTruthy();
+    const projRes = await seedProject(`${serverUrl}`, 'Rävn', { description: '', actor: SEED_ACTOR });
+ expect(projRes.id).toBeTruthy();
     const project = projRes;
 
     // --- To Do (3) -----------------------------------------------------------
-    await seedTask(project.id, {
+    await seedTask(serverUrl, project.id, { actor: SEED_ACTOR, 
       title: 'Draft onboarding doc',
       priority: 2,
       due_at: '2026-10-24T00:00:00Z',
     });
-    await seedTask(project.id, {
+    await seedTask(serverUrl, project.id, { actor: SEED_ACTOR, 
       title: 'Add dark mode to settings',
       priority: 3,
     });
-    await seedTask(project.id, {
+    await seedTask(serverUrl, project.id, { actor: SEED_ACTOR, 
       title: 'Design empty-state illustrations',
       priority: 4,
     });
 
     // --- Doing (2) -----------------------------------------------------------
-    const sseTask = await seedTask(project.id, {
+    const sseTask = await seedTask(serverUrl, project.id, { actor: SEED_ACTOR, 
       title: 'Ship realtime SSE board sync',
       description: 'Cards move live — no reloads, no polling.',
       priority: 1,
@@ -162,13 +126,8 @@ test.describe('hero screenshot (CI artifact web/test-results/hero.png)', () => {
     await setStatus(sseTask.id, 'doing');
     // 1/2 AC progress badge + a comment-count badge on the hero card.
     await completeAc(sseTask.id, 1);
-    await postJson(`${serverUrl}/api/v1/tasks/${sseTask.id}/comments`, {
-      actor: SEED_ACTOR,
-      kind: 'progress',
-      body: 'Handshake + reconnect paths verified against the staging server.',
-    });
-
-    const contrastTask = await seedTask(project.id, {
+    await postComment(`${serverUrl}`, `${sseTask.id}`, 'progress', 'Handshake + reconnect paths verified against the staging server.', { actor: SEED_ACTOR });
+ const contrastTask = await seedTask(serverUrl, project.id, { actor: SEED_ACTOR, 
       title: 'Polish task detail drawer contrast',
       priority: 2,
     });
@@ -177,7 +136,7 @@ test.describe('hero screenshot (CI artifact web/test-results/hero.png)', () => {
     // --- Done (1) -------------------------------------------------------------
     // The transition map has no todo→done edge (goes through doing), and the
     // done gate requires ALL ACs complete — finish them before the final move.
-    const focusTrapTask = await seedTask(project.id, {
+    const focusTrapTask = await seedTask(serverUrl, project.id, { actor: SEED_ACTOR, 
       title: 'Fix header menu focus trap',
       priority: 1,
       acceptance_criteria: [

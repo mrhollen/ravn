@@ -1,19 +1,11 @@
 import { test, expect, type BoundingBox } from './fixtures';
 import path from 'path';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask } from './seed';
 
 // iPhone-class viewport: 375px wide (the AC reference width), touch enabled.
 const MOBILE_VIEWPORT = { width: 375, height: 812 };
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 test.describe('Mobile experience (375px, touch)', () => {
   let serverUrl: string;
@@ -25,36 +17,29 @@ test.describe('Mobile experience (375px, touch)', () => {
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Mobile E2E Project',
-      description: 'Seeded for the mobile experience e2e spec',
-      actor: { name: 'e2e-mobile-seed', type: 'agent' },
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, 'Mobile E2E Project', { description: 'Seeded for the mobile experience e2e spec', actor: { name: 'e2e-mobile-seed', type: 'agent' } });
+ projectId = proj.id;
 
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    await seedTask(`${serverUrl}`, projectId, {
       title: 'Swipe me',
       description: 'Moved via a touch swipe in the e2e test',
       priority: 3,
       actor: { name: 'e2e-mobile-seed', type: 'agent' },
     });
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
-      title: 'Menu mover',
-      description: 'Moved via the per-card move menu in the e2e test',
-      priority: 1,
-      actor: { name: 'e2e-mobile-seed', type: 'agent' },
-    });
-    // Long realistic title for the drawer-header title-room test below.
-    await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+ await seedTask(`${serverUrl}`, projectId, {
+   title: 'Menu mover',
+   description: 'Moved via the per-card move menu in the e2e test',
+   priority: 1,
+   actor: { name: 'e2e-mobile-seed', type: 'agent' },
+ });
+ // Long realistic title for the drawer-header title-room test below.
+    await seedTask(`${serverUrl}`, projectId, {
       title: 'Long title that used to wrap every word in the drawer header at phone widths',
       description: 'Seeded so the mobile drawer-header assertions run against a wrapping title.',
       priority: 2,
       actor: { name: 'e2e-mobile-seed', type: 'agent' },
     });
-  });
+ });
 
   test.beforeEach(async () => {
     uncaughtConsoleErrors = [];

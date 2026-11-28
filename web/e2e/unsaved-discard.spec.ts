@@ -10,22 +10,8 @@
 // fire a dialog at all (asserted by count).
 import { test, expect } from './fixtures';
 import { selectProjectViaDropdown } from './helpers';
+import { seedProject, seedTask, getTask, apiJson } from './seed';
 
-async function postJson(url: string, body: unknown): Promise<any> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`POST ${url} failed: ${res.status}`);
-  return res.json();
-}
-
-async function getJson(url: string): Promise<any> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`GET ${url} failed: ${res.status}`);
-  return res.json();
-}
 
 const SEED_ACTOR = { name: 'e2e-unsaved-discard-seed', type: 'agent' };
 
@@ -52,20 +38,15 @@ test.describe('Unsaved-draft discard guards (01M3MMZ188XJBGKFSWBGESK79D)', () =>
   test.beforeAll(async ({ serverUrl: sharedServerUrl }) => {
     serverUrl = sharedServerUrl;
 
-    const proj = await postJson(`${serverUrl}/api/v1/projects`, {
-      name: 'Discard guards E2E project',
-      description: 'Seeded for the unsaved-draft discard spec',
-      actor: SEED_ACTOR,
-    });
-    projectId = proj.id;
+    const proj = await seedProject(`${serverUrl}`, 'Discard guards E2E project', { description: 'Seeded for the unsaved-draft discard spec', actor: SEED_ACTOR });
+ projectId = proj.id;
 
-    taskA = (await postJson(`${serverUrl}/api/v1/tasks`, {
-      project_id: projectId,
+    taskA = await seedTask(`${serverUrl}`, projectId, {
       title: 'Discard fixture task',
       description: 'Fixture for the discard-guard spec.',
       priority: 2,
       actor: SEED_ACTOR,
-    })).task; // POST /tasks → { task, possible_duplicates }
+    }); // POST /tasks → { task, possible_duplicates }
   });
 
   test.beforeEach(async ({ page }) => {
@@ -125,8 +106,8 @@ test.describe('Unsaved-draft discard guards (01M3MMZ188XJBGKFSWBGESK79D)', () =>
     // …and accepting ("Discard & close") drops the draft and closes the drawer.
     await prompt.getByRole('button', { name: 'Discard & close' }).click();
     await expect(wrapper).toBeHidden();
-    const stored = await getJson(`${serverUrl}/api/v1/tasks/${taskA.id}`);
-    expect(stored.notes ?? '').toBe('', 'nothing was ever saved — server notes stay empty');
+    const stored = await getTask(`${serverUrl}`, `${taskA.id}`);
+ expect(stored.notes ?? '').toBe('', 'nothing was ever saved — server notes stay empty');
   });
 
   test('AC2: drawer with dirty TASK EDIT — Escape prompts; dismiss stays, accept discards the edit only', async ({ page }) => {
@@ -160,8 +141,8 @@ test.describe('Unsaved-draft discard guards (01M3MMZ188XJBGKFSWBGESK79D)', () =>
     await expect(panel.locator('h2').first()).toHaveText('Discard fixture task');
 
     // The edit was discarded, never persisted.
-    const stored = await getJson(`${serverUrl}/api/v1/tasks/${taskA.id}`);
-    expect(stored.title).toBe('Discard fixture task');
+    const stored = await getTask(`${serverUrl}`, `${taskA.id}`);
+ expect(stored.title).toBe('Discard fixture task');
   });
 
   test('AC2: drawer with dirty TASK EDIT — backdrop click confirms; accept closes the whole drawer', async ({ page }) => {
@@ -184,14 +165,14 @@ test.describe('Unsaved-draft discard guards (01M3MMZ188XJBGKFSWBGESK79D)', () =>
     expect(dialogs()).toBe(1, 'backdrop click on a dirty drawer must prompt');
     await expect(wrapper).toBeHidden();
 
-    const stored = await getJson(`${serverUrl}/api/v1/tasks/${taskA.id}`);
-    expect(stored.title).toBe('Discard fixture task');
+    const stored = await getTask(`${serverUrl}`, `${taskA.id}`);
+ expect(stored.title).toBe('Discard fixture task');
   });
 
   test('AC2: NEW TASK dialog with typed title — Escape stays, backdrop triggers inline discard, Discard closes', async ({ page }) => {
     await openBoard(page);
     const listUrl = `${serverUrl}/api/v1/tasks?project_id=${projectId}`;
-    const before = (await getJson(listUrl)).total;
+    const before = (await apiJson(listUrl)).total;
 
     await page.getByRole('button', { name: '+ New task' }).click();
     const modal = page.locator('#cb-new-task');
@@ -213,14 +194,14 @@ test.describe('Unsaved-draft discard guards (01M3MMZ188XJBGKFSWBGESK79D)', () =>
     // Clicking Discard discards draft and closes modal.
     await modal.getByTestId('new-task-confirm-discard-btn').click();
     await expect(modal).toBeHidden();
-    const after = (await getJson(listUrl)).total;
+    const after = (await apiJson(listUrl)).total;
     expect(after).toBe(before, 'no task may have been created');
   });
 
   test('AC2: NEW TASK Cancel button on a dirty form triggers inline confirm; accept discards without native dialog', async ({ page }) => {
     await openBoard(page);
     const listUrl = `${serverUrl}/api/v1/tasks?project_id=${projectId}`;
-    const before = (await getJson(listUrl)).total;
+    const before = (await apiJson(listUrl)).total;
 
     await page.getByRole('button', { name: '+ New task' }).click();
     const modal = page.locator('#cb-new-task');
@@ -234,7 +215,7 @@ test.describe('Unsaved-draft discard guards (01M3MMZ188XJBGKFSWBGESK79D)', () =>
     await expect(modal.getByTestId('new-task-discard-confirm-msg')).toBeVisible();
     await modal.getByTestId('new-task-confirm-discard-btn').click();
     await expect(modal).toBeHidden();
-    expect((await getJson(listUrl)).total).toBe(before);
+    expect((await apiJson(listUrl)).total).toBe(before);
   });
 
   test('AC2: PROJECT SETTINGS with changed name — Escape stays, backdrop accept discards', async ({ page }) => {
@@ -257,8 +238,8 @@ test.describe('Unsaved-draft discard guards (01M3MMZ188XJBGKFSWBGESK79D)', () =>
     expect(dialogs()).toBe(1, 'backdrop click on a dirty settings dialog must prompt');
     await expect(modal).toBeHidden();
 
-    const stored = await getJson(`${serverUrl}/api/v1/projects/${projectId}`);
-    expect(stored.name).toBe('Discard guards E2E project');
+    const stored = await apiJson(`${serverUrl}/api/v1/projects/${projectId}`);
+ expect(stored.name).toBe('Discard guards E2E project');
   });
 
   test('AC3: clean drawer close fires NO confirm dialog at all', async ({ page }) => {
