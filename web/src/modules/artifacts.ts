@@ -256,11 +256,13 @@ export function createArtifactsModule(deps: ArtifactsDeps) {
         }
         const text = await res.text();
         deps.setArtifactTextContent({ ...deps.artifactTextContent(), [a.id]: text });
-      } catch (err: any) {
-        deps.setArtifactTextError({
-          ...deps.artifactTextError(),
-          [a.id]: err?.message || "Failed to load artifact content",
-        });
+      } catch (err) {
+        // Unknown throw — read .message only off a real Error with a non-empty
+        // message; anything else (thrown strings, empty messages) takes the
+        // generic fallback, matching the prior behavior.
+        const message =
+          err instanceof Error && err.message ? err.message : "Failed to load artifact content";
+        deps.setArtifactTextError({ ...deps.artifactTextError(), [a.id]: message });
       } finally {
         deps.setArtifactTextLoading({ ...deps.artifactTextLoading(), [a.id]: false });
       }

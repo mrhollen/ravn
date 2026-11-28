@@ -68,6 +68,19 @@ export interface BootstrapDeps {
   watch: (prop: string, cb: () => void) => void;
 }
 
+/** The 1s ticker handle as it exists per environment: a DOM/browser id
+ *  (number) or a Node timer object under node:test — which additionally
+ *  carries unref() so the tick never holds the test runner's event loop. */
+type TickerHandle = ReturnType<typeof setInterval> | { unref?: () => void };
+
+/** Drop a node-side ticker handle's event-loop reference (no-op for browser
+ *  number ids). Typed against the per-environment handle union, not `any`. */
+function unrefTicker(handle: TickerHandle): void {
+  if (typeof handle !== "number" && typeof handle.unref === "function") {
+    handle.unref();
+  }
+}
+
 export function createBootstrapModule(deps: BootstrapDeps) {
   // Boot memo (carried over from app.ts — ticket 01M3VJ5PQEAJ60B0QGPNZT8NKP):
   // Alpine invokes the component's init() TWICE per page load — once because
@@ -100,9 +113,9 @@ export function createBootstrapModule(deps: BootstrapDeps) {
     tickerId = setInterval(() => {
       deps.setNowTick(Date.now());
     }, 1000);
-    if (typeof (tickerId as any)?.unref === "function") {
-      (tickerId as any).unref();
-    }
+    // Under node:test the handle is a Node timer object (see TickerHandle) —
+    // unref it so the tick never holds the event loop; browser ids are numbers.
+    unrefTicker(tickerId);
     deps.setTickerId(tickerId);
     // Coalescer for SSE-triggered board/projects reloads (handleSseEvent):
     // a burst of events → ONE round after the quiet window. Created before any

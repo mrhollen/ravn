@@ -121,14 +121,23 @@ export function isParentTask(task: TaskSummary): boolean {
   return (task.subtask_total ?? 0) > 0;
 }
 
+/** A board row as it can flow through the client-side sort pass. Normally a
+ *  compact TaskSummary, but an optimistic move (modules/drag.ts) spreads the
+ *  open detail row into a column — and a detail-shaped row carries
+ *  `completed_at`, which summary rows never emit. Documented wire contract:
+ *  every list/board endpoint omits the field; it is present only on such
+ *  client-spread detail rows, so it is optional here and absent for all pure
+ *  server rows. cmpDone reads it when present (no cast needed). */
+export type SortableTaskRow = TaskSummary & { completed_at?: string | null };
+
 /** Newest-first comparator for the Done column under "Server order": the
  *  completion instant wins, then last update, then creation. Board rows carry
- *  no completed_at of their own — `(a as any)` picks it up when a detail-shaped
- *  row flows through (e.g. post-optimistic-move) — ISO strings compare
- *  lexicographically. */
-function cmpDone(a: TaskSummary, b: TaskSummary): number {
-  const timeA = (a as any).completed_at || a.updated_at || a.created_at || "";
-  const timeB = (b as any).completed_at || b.updated_at || b.created_at || "";
+ *  no completed_at of their own — a detail-shaped row flowing through (e.g.
+ *  post-optimistic-move) supplies it via SortableTaskRow — ISO strings
+ *  compare lexicographically. */
+function cmpDone(a: SortableTaskRow, b: SortableTaskRow): number {
+  const timeA = a.completed_at || a.updated_at || a.created_at || "";
+  const timeB = b.completed_at || b.updated_at || b.created_at || "";
   return timeB.localeCompare(timeA);
 }
 
@@ -141,7 +150,7 @@ function cmpDone(a: TaskSummary, b: TaskSummary): number {
  *  Returns copies — never mutates the board arrays the optimistic-move code owns;
  *  the no-op path (no hoist, server order, non-Done) returns its input reference. */
 export function sortColumnTasks(
-  tasks: TaskSummary[],
+  tasks: SortableTaskRow[],
   status: Status,
   key: SortKey,
   dir: SortDir,

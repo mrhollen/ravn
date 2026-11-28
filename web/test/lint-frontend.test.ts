@@ -209,7 +209,25 @@ test("RuleA: a stale KNOWN_TESTID_DEVIATIONS entry fails while a live one does n
 
 // ---------------------------------------------------------------------------
 // Rule B — any-escape allowlist on fixture trees.
+//
+// The live ANY_ALLOWLIST is empty (the any-elimination pass removed every
+// site), so the satisfied/stale/phantom mechanics are exercised against an
+// explicit SYNTHETIC pin list mirroring its historical shape: 10 entries in 6
+// files, with the sort.ts pair pinned at the lines the fixtures recreate.
 // ---------------------------------------------------------------------------
+
+const SYNTHETIC_ANY_ALLOWLIST = [
+  { file: "sort.ts", line: 130, why: "synthetic pin — fixture recreation of the historical cmpDone read" },
+  { file: "sort.ts", line: 131, why: "synthetic pin — same as sort.ts:130, for operand b" },
+  { file: "realtime.ts", line: 181, why: "synthetic pin — absent fixture file (phantom)" },
+  { file: "realtime.ts", line: 182, why: "synthetic pin — same as realtime.ts:181" },
+  { file: "app.ts", line: 3590, why: "synthetic pin — absent fixture file (phantom)" },
+  { file: "app.ts", line: 4071, why: "synthetic pin — same as app.ts:3590" },
+  { file: "modules/bootstrap.ts", line: 103, why: "synthetic pin — absent fixture file (phantom)" },
+  { file: "modules/bootstrap.ts", line: 104, why: "synthetic pin — same as bootstrap.ts:103" },
+  { file: "modules/sse.ts", line: 149, why: "synthetic pin — absent fixture file (phantom)" },
+  { file: "modules/artifacts.ts", line: 259, why: "synthetic pin — absent fixture file (phantom)" },
+];
 
 test("RuleB: a new 'any' escape fails", () => {
   const tmp = fixtureTree({
@@ -226,9 +244,9 @@ test("RuleB: a new 'any' escape fails", () => {
 });
 
 test("RuleB: allowlist entries satisfied by a matching fixture line are quiet; phantoms stay out of violations", () => {
-  // sort.ts with its two real escapes (lines 130/131) recreated verbatim at
-  // the pinned lines. The other nine allowlisted files are absent from this
-  // tree: they must come back as `phantoms`, NOT as stale violations.
+  // sort.ts with two escapes (lines 130/131) recreated verbatim at the pinned
+  // lines. The other nine synthetic pins name files absent from this tree:
+  // they must come back as `phantoms`, NOT as stale violations.
   const sort = Array.from({ length: 132 }, (_, i) => {
     const n = i + 1;
     if (n === 130) return "const v = (a as any).completed_at;";
@@ -237,9 +255,9 @@ test("RuleB: allowlist entries satisfied by a matching fixture line are quiet; p
   }).join("\n") + "\n";
   const tmp = fixtureTree({ "sort.ts": sort });
   try {
-    const { violations, phantoms } = checkAnyEscapes(tmp);
+    const { violations, phantoms } = checkAnyEscapes(tmp, SYNTHETIC_ANY_ALLOWLIST);
     assert.deepEqual(violations, [], "no new escapes, no stale entries");
-    // 10 allowlist entries total; the sort.ts pair is satisfied here, so all
+    // 10 synthetic pins total; the sort.ts pair is satisfied here, so all
     // remaining 8 (5 absent files) must surface as phantoms — and nowhere in
     // `violations` (fixture mode must not report them).
     assert.equal(phantoms.length, 8);
@@ -250,7 +268,8 @@ test("RuleB: allowlist entries satisfied by a matching fixture line are quiet; p
 });
 
 test("RuleB: an allowlisted escape moved to another line is STALE at its old pin", () => {
-  // Only line 130 keeps its escape; :131 (pinned in ANY_ALLOWLIST) goes stale.
+  // Only line 130 keeps its escape; :131 (pinned in the synthetic list) goes
+  // stale — and the satisfied :130 pin stays quiet.
   const sort = Array.from({ length: 132 }, (_, i) => {
     const n = i + 1;
     if (n === 130) return "const v = (a as any).completed_at;";
@@ -258,7 +277,7 @@ test("RuleB: an allowlisted escape moved to another line is STALE at its old pin
   }).join("\n") + "\n";
   const tmp = fixtureTree({ "sort.ts": sort });
   try {
-    const { violations } = checkAnyEscapes(tmp);
+    const { violations } = checkAnyEscapes(tmp, SYNTHETIC_ANY_ALLOWLIST);
     assert.equal(violations.length, 1, JSON.stringify(violations));
     assert.deepEqual([violations[0].file, violations[0].line], ["sort.ts", 131]);
     assert.ok(violations[0].detail.includes("STALE"), violations[0].detail);

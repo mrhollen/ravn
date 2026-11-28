@@ -214,6 +214,17 @@ export { sseTelemetry } from "./modules/sse";
 import type { Toast } from "./ui/toast";
 export type { Toast };
 
+/** The runtime surface Alpine merges into the component proxy when it attaches
+ *  the ravnApp data object — magics that are invisible to the static
+ *  object-literal type (they exist only on the reactive proxy). The $watch
+ *  guard in _bootstrapModule() reads through this interface instead of an
+ *  untyped cast; under node:test there is no proxy, so the property is absent
+ *  and the guard no-ops. */
+interface AlpineComponentProxy {
+  /** x-data magic — registers a watcher on a component property (Alpine docs). */
+  $watch?: (prop: string, callback: () => void) => void;
+}
+
 export function ravnApp() {
   // Phase 3 dialog adoption (ticket 01M7P22NW890FZND6BTX0B4EN4): every dialog
   // focus session is owned by a ui/dialog.ts DialogController — ONE per dialog
@@ -3587,7 +3598,8 @@ export function ravnApp() {
     attachingArtifact: false,
     previewModal: { open: false, src: "", alt: "" },
     copiedArtifactId: null as string | null,
-    copiedArtifactTimer: null as any,
+    // Timer-id union shared with modules/artifacts.ts (copiedArtifactTimer deps).
+    copiedArtifactTimer: null as ReturnType<typeof setTimeout> | null,
     deletingArtifactId: "" as string,
     artifactTextExpanded: {} as Record<string, boolean>,
     artifactTextContent: {} as Record<string, string>,
@@ -4066,9 +4078,11 @@ export function ravnApp() {
         syncUrlState: (immediate) => this.syncUrlState(immediate),
         isRestoringUrlState: () => this._boardViewModule().isRestoringUrlState(),
         focusWhenVisible: (el) => this._focusWhenVisible(el),
-        // Alpine $watch seam — no-op under node:test (no component proxy).
+        // Alpine $watch seam — no-op under node:test (no component proxy; the
+        // magic is typed on AlpineComponentProxy, not on the static root shape).
         watch: (prop, cb) => {
-          if (typeof (this as any).$watch === "function") (this as any).$watch(prop, cb);
+          const proxy = this as AlpineComponentProxy;
+          if (typeof proxy.$watch === "function") proxy.$watch(prop, cb);
         },
       });
       return this._bootstrap;

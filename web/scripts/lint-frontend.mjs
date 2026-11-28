@@ -216,7 +216,7 @@ export function walkTsFiles(dir) {
  *  (precedent: modules/menus.ts testid lambdas). NEW data-testid literals
  *  elsewhere always fail. */
 export const KNOWN_TESTID_DEVIATIONS = [
-  { file: "modules/bootstrap.ts", line: 213, why: "boot-retry-btn focus selector after boot failure — module owns retryBoot; should be an injected seam" },
+  { file: "modules/bootstrap.ts", line: 226, why: "boot-retry-btn focus selector after boot failure — module owns retryBoot; should be an injected seam" },
   { file: "modules/detail.ts", line: 227, why: "detail-close-btn as openDialog() initialSelector — dialog focus hook; should ride a DetailDeps seam" },
   { file: "modules/detail.ts", line: 239, why: "detail-retry-btn querySelector after load failure — same; seam pending" },
 ];
@@ -308,21 +308,14 @@ export function checkModuleArch(srcDir) {
  *   - an entry whose line no longer contains an escape is STALE and fails —
  *     delete (or re-pin) it in the same commit that removed/moved the site;
  *   - every entry names WHY the cast exists today, so a future fixer sees
- *     the intended removal path. Several of these are already fixable
- *     (e.g. narrowing `catch (err: any)` to unknown/Error) — they stay here
- *     only because this guardrail must not change web/src code. */
-export const ANY_ALLOWLIST = [
-  { file: "sort.ts", line: 130, why: "TaskSummary rows carry no completed_at; a detail-shaped row can flow through the Done comparator post-optimistic-move (docstring :126) — typed accessor pending" },
-  { file: "sort.ts", line: 131, why: "same as sort.ts:130, for operand b" },
-  { file: "realtime.ts", line: 181, why: "formatEventDetail parses untyped server JSON wire blobs (before/after) — shape is server-defined; typed diff walk pending" },
-  { file: "realtime.ts", line: 182, why: "same as realtime.ts:181, for the after-blob" },
-  { file: "app.ts", line: 3590, why: "copiedArtifactTimer init null over a Timeout|number union — needs a unified timer-id type (cf. refresh.ts TimerApi seam)" },
-  { file: "app.ts", line: 4071, why: "Alpine $watch is absent from alpinejs.d.ts (AlpineApi.data takes unknown); SSR-guarded no-op under node:test" },
-  { file: "modules/bootstrap.ts", line: 103, why: "setInterval id type is number|Timeout across envs; .unref() only exists on Node timers — guarded cast pending unified TimerId typing" },
-  { file: "modules/bootstrap.ts", line: 104, why: "same as modules/bootstrap.ts:103 (the call itself)" },
-  { file: "modules/sse.ts", line: 149, why: "sseDisconnectedTimer setTimeout id type is number|object across envs — null init pending TimerId typing" },
-  { file: "modules/artifacts.ts", line: 259, why: "catch (err: any) reads err.message off an unknown error — narrow to Error (unknown catch); already fixable" },
-];
+ *     the intended removal path.
+ * EMPTY as of the any-elimination pass: all ten known sites (sort.ts cmpDone,
+ * realtime.ts formatEventDetail blobs, app.ts copiedArtifactTimer + $watch
+ * seam, bootstrap.ts ticker unref, sse.ts disconnect timer, artifacts.ts
+ * unknown catch) were typed properly in the same commit that shrank this list.
+ * A new entry may only appear with a documented, genuinely unavoidable cast —
+ * and must be removed again by the next fix. */
+export const ANY_ALLOWLIST = [];
 
 const ANY_PATTERNS = [
   { re: /\bas\s+any\b/g, name: "as any" },
@@ -335,8 +328,11 @@ const ANY_PATTERNS = [
  *  of scanned .ts paths, phantoms the allowlist entries whose file is absent
  *  from the tree (only reportable in full-repo mode — a fixture naturally has
  *  none of the real files), and violations new (unlisted) escapes plus stale
- *  entries (file present, escape gone). */
-export function checkAnyEscapes(srcDir) {
+ *  entries (file present, escape gone). `allowlist` defaults to ANY_ALLOWLIST;
+ *  the fixture tests in web/test/lint-frontend.test.ts pass synthetic pins so
+ *  the satisfied/stale/phantom mechanics stay exercised independently of what
+ *  the live allowlist happens to hold. */
+export function checkAnyEscapes(srcDir, allowlist = ANY_ALLOWLIST) {
   const scanned = walkTsFiles(srcDir);
   const escapes = new Map(); // relFile -> sorted lines actually found
   for (const rel of scanned) {
@@ -355,14 +351,14 @@ export function checkAnyEscapes(srcDir) {
   const violations = [];
   for (const [rel, lines] of [...escapes.entries()].sort()) {
     for (const line of lines) {
-      if (!ANY_ALLOWLIST.some((e) => e.file === rel && e.line === line)) {
+      if (!allowlist.some((e) => e.file === rel && e.line === line)) {
         violations.push({ rule: "B", file: rel, line, detail: `new 'any' escape — type it properly; do NOT grow ANY_ALLOWLIST` });
       }
     }
   }
   const files = new Set(scanned);
   const phantoms = [];
-  for (const e of [...ANY_ALLOWLIST].sort((a, b) => (a.file + a.line).localeCompare(b.file + b.line))) {
+  for (const e of [...allowlist].sort((a, b) => (a.file + a.line).localeCompare(b.file + b.line))) {
     if (!files.has(e.file)) { phantoms.push(e); continue; } // reconciled by the caller in full mode only
     if (!escapes.get(e.file)?.includes(e.line)) {
       const actual = (escapes.get(e.file) ?? []).join(", ") || "none";

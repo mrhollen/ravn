@@ -146,7 +146,9 @@ export function createSseModule(deps: SseDeps) {
   let sse: EventSource | null = null;
   let sseBackoffMs = SSE_BACKOFF_INITIAL_MS;
   let sseReconnectTimer: number = 0;
-  let sseDisconnectedTimer: any = null;
+  // Timer-id type shared with modules/artifacts.ts (copiedArtifactTimer deps):
+  // a number in the DOM, a Node timer object under node:test — the same union.
+  let sseDisconnectedTimer: ReturnType<typeof setTimeout> | null = null;
   let sseDisconnectToastId: number | null = null;
   // Replay cursor (server-side Last-Event-ID): the last frame id received on
   // THIS connection + the project it belongs to. Reconnects send it as the

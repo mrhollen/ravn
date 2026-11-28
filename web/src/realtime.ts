@@ -21,7 +21,7 @@
  * Task Detail Activity list.
  */
 
-import type { RealtimeEventPayload } from "./types";
+import type { ActorRef, RealtimeEventPayload } from "./types";
 import { shortId } from "./util";
 
 /** The canonical server event kinds this client generation was written
@@ -175,11 +175,49 @@ export function dispatchRealtimeEvent(
   return result;
 }
 
+/** The activity-event diff blob — the compact JSON strings of EventRow's
+ *  `before`/`after`. Server-defined per event kind (internal/application/*.go):
+ *  status-changed `{status}`, updated `{title?, description?, priority?,
+ *  due_at?}` (changed fields only), assigned `{assignee}`, claimed/released
+ *  `{status, holder, claim_expires_at?, ttl_sec?, claim?}`, ac-*
+ *  `{seq?, done?, text?, reorder?, seqs?}`, relation-changed
+ *  `{action, kind, other_id}`, artifact-added/removed `{id?, kind, ref?,
+ *  summary?}`. One flat optional field set so the kind-switch below can read
+ *  each case's fields without casts; `filename` is not emitted by the current
+ *  server (kept only because the artifact-added read falls back on it). */
+export interface EventDiffBlob {
+  status?: string;
+  title?: string;
+  description?: string;
+  priority?: number;
+  due_at?: string | null;
+  assignee?: ActorRef | null;
+  holder?: ActorRef | null;
+  claim_expires_at?: string | null;
+  ttl_sec?: number;
+  claim?: string;
+  seq?: number;
+  done?: boolean;
+  text?: string;
+  reorder?: boolean;
+  seqs?: number[];
+  action?: "added" | "removed";
+  kind?: string;
+  other_id?: string;
+  id?: string;
+  ref?: string;
+  summary?: string;
+  /** Defensive read: never emitted by the current server (see above). */
+  filename?: string;
+}
+
 /** Human-readable event diff formatter for the Task Detail Activity list. */
 export function formatEventDetail(e?: { kind: string; before?: string; after?: string } | null): string {
   if (!e || !e.kind) return "";
-  let b: any = null;
-  let a: any = null;
+  // Untyped server JSON — parsed into the per-kind blob shape (or left null on
+  // malformed input, exactly as before); no `any` walk.
+  let b: EventDiffBlob | null = null;
+  let a: EventDiffBlob | null = null;
   if (e.before) {
     try {
       b = JSON.parse(e.before);
