@@ -407,7 +407,9 @@ extras (the web frontend uses them directly).
 | `POST /tasks/{id}/acceptance-criteria`            | append a new AC at next seq → 201          | `add_ac` |
 | `PATCH /tasks/{id}/acceptance-criteria/{seq}`     | toggle one AC, or reword it via `text`    | `complete_ac`, `edit_ac` |
 | `DELETE /tasks/{id}/acceptance-criteria/{seq}`    | remove one AC → 204 (actor required)      | `remove_ac` |
+| `PUT /tasks/{id}/acceptance-criteria/reorder`     | reorder criteria seqs → 200 updated rows   | — (`move_ac` in the SPA) |
 | `POST /tasks/{id}/artifacts`          | attach evidence → 201                                    | `attach_artifact` |
+| `DELETE /tasks/{id}/artifacts/{artifact_id}` | remove an artifact → 204 (actor required)            | — |
 | `POST /tasks/{id}/opencode/start`     | dispatch an autonomous OpenCode session → 200 session id + url (UI/ops) | — |
 | `POST /admin/backup`                  | zero-downtime hot backup (`VACUUM 'main' INTO`) into a base-dir-restricted path; never overwrites (ops) | — (ops) |
 | `POST   /tasks/{id}/relations`        | add a relation edge (upsert)                             | `relate_tasks` (add) |
@@ -427,6 +429,12 @@ extras (the web frontend uses them directly).
 ---
 
 ## Endpoints
+
+All paths above are relative to `/api/v1` **except** the media-serving route
+`GET /artifacts/{id}`, which intentionally has no API prefix (see
+[Serving stored artifacts](#get-artifact--serving-stored-artifacts)). There is deliberately
+**no** unprefixed `/tasks/…` route surface — the web SPA and the Go apiclient
+both call only `/api/v1/*`; the unprefixed artifact routes were removed.
 
 ### GET /healthz
 
@@ -1139,6 +1147,20 @@ event in the same transaction, no version bump. `201` with the fresh AC row:
 { "seq": 3, "text": "reset works", "done": false }
 ```
 
+### PUT /tasks/{id}/acceptance-criteria/reorder
+
+Reorders the criteria's seqs so they read 1..n in the given order. Body:
+
+```json
+{ "actor": { "name": "ada" }, "seqs": [2, 1, 3] }
+```
+
+`seqs` must be a permutation of the task's existing seqs (unknown/duplicate →
+`400`; empty → `400`). The reorder is a child-row mutation with no task version
+bump; `200` with the updated rows (seqs 1..n). **Canonical method: `PUT`.**
+`POST` is *not* registered — it is answered with `405 Method Not Allowed` and
+an `Allow: PUT` header. The web SPA uses `PUT`; there is no `POST` caller.
+
 ### DELETE /tasks/{id}/acceptance-criteria/{seq} → `remove_ac`
 
 Removes exactly the criterion at the **1-based** `{seq}`. The body is optional
@@ -1169,6 +1191,29 @@ the OpenCode dispatch prompt recommend that agents attach testing evidence
 (`command-output`/`log`/`screenshot`) after running tests or verification
 commands, so a human can verify the work — encouraged, never required; the
 endpoint itself stays neutral (no enforcement).
+
+### DELETE /tasks/{id}/artifacts/{artifact_id}
+
+Removes a stored artifact row and its on-disk file (if any). The body is optional
+JSON but **must carry a valid `actor`** (JSON body, `X-Actor-Name` header, or
+`?actor_name=` query param) — removal appends an `artifact-removed` event and is
+an OpDestructive op (membership mode: admin-or-owner required). `204` with no
+body. Unknown task or artifact → `404`.
+
+### GET /artifacts/{id} — serving stored artifacts
+
+Serving route (**not** a `/api/v1` API call): artifact rows store a `ref` of
+`/artifacts/{id}` and the web SPA renders it directly as `<img src="…">` /
+`<a href="…">`. The route serves the stored bytes with the correct
+`Content-Type` (and `Content-Disposition: inline` for images, `attachment`
+otherwise) plus `X-Content-Type-Options: nosniff`; traversal attempts and
+orphan files → `404`. In membership mode it gates on the *owning task's*
+membership (op read); in default mode it is zero-DB file serving.
+
+`GET /api/v1/artifacts/{id}` is the **same handler under the API prefix** —
+use it when calling the API programmatically (e.g. the Go apiclient or the MCP
+container); the stored `ref` URL stays the unprefixed serving route. Both are
+documented and both are real; there is exactly one handler.
 
 ### POST /tasks/{id}/opencode/start (UI/ops)
 

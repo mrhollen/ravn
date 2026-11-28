@@ -38,8 +38,11 @@ const apiPrefix = "/api/v1"
 //	POST  /api/v1/tasks/{id}/acceptance-criteria           append a new AC at next seq → 201 row; 400 empty text
 //	PATCH /api/v1/tasks/{id}/acceptance-criteria/{seq}   toggle one AC, or reword it via "text" → 200 updated row; 404 unknown seq
 //	DELETE /api/v1/tasks/{id}/acceptance-criteria/{seq}  remove one AC (actor required) → 204; 404 unknown task/seq
-//	PUT   /api/v1/tasks/{id}/acceptance-criteria/reorder reorder criteria seqs → 200 updated rows; 400 invalid seqs
-//	POST  /api/v1/tasks/{id}/artifacts  attach evidence → 201 artifact
+//	PUT   /api/v1/tasks/{id}/acceptance-criteria/reorder reorder criteria seqs → 200 updated rows; 400 invalid seqs (the ONLY canonical method; POST is rejected with 405 + Allow: PUT)
+//	POST  /api/v1/tasks/{id}/artifacts  attach evidence → 201 artifact (evidence upload rides this route; no unprefixed alias)
+//	DELETE /api/v1/tasks/{id}/artifacts/{artifact_id}  remove an artifact → 204 (actor required; no unprefixed alias)
+//	GET   /artifacts/{id}                serve a stored artifact's bytes (media-serving route — the canonical media URL stored in artifact rows; no /api/v1 prefix by design)
+//	GET   /api/v1/artifacts/{id}         same serve handler under the API surface (membership-gated when active)
 //	POST  /api/v1/tasks/{id}/opencode/start  dispatch OpenCode autonomous session → 200 session_id + session_url; 409 conflict (archived/done) or claim_conflict (active foreign lease, checked BEFORE any OpenCode contact); 502 on upstream failure (created session deleted + claim released)
 //	POST  /api/v1/tasks/{id}/relations  add edge (upsert) → 201 new / 200 re-add; 409 parent_conflict
 //	DELETE /api/v1/tasks/{id}/relations/{other_id}/{kind}   remove edge → 204; 404 missing edge
@@ -89,11 +92,16 @@ func RegisterRoutes(mux *http.ServeMux, app *App) {
 	mux.HandleFunc("PATCH "+apiPrefix+"/tasks/{id}/acceptance-criteria/{seq}", app.handleToggleAC)
 	mux.HandleFunc("DELETE "+apiPrefix+"/tasks/{id}/acceptance-criteria/{seq}", app.handleRemoveAC)
 	mux.HandleFunc("PUT "+apiPrefix+"/tasks/{id}/acceptance-criteria/reorder", app.handleReorderAC)
-	mux.HandleFunc("POST "+apiPrefix+"/tasks/{id}/acceptance-criteria/reorder", app.handleReorderAC)
+	// POST reorder is intentionally NOT registered: clients get a stdlib-mux
+	// 405 with Allow: PUT (single canonical method per docs/API.md).
 	mux.HandleFunc("POST "+apiPrefix+"/tasks/{id}/artifacts", app.handleAttachArtifact)
-	mux.HandleFunc("POST /tasks/{id}/artifacts", app.handleAttachArtifact)
+	// Unprefixed artifact routes are intentionally NOT registered — the /api/v1
+	// surface (+ the media-serving route below) is the whole artifact API.
 	mux.HandleFunc("DELETE "+apiPrefix+"/tasks/{id}/artifacts/{artifact_id}", app.handleRemoveArtifact)
-	mux.HandleFunc("DELETE /tasks/{id}/artifacts/{artifact_id}", app.handleRemoveArtifact)
+	// Media-serving route: stored artifact refs are "/artifacts/{id}" (the SPA
+	// renders them directly and e2e fetches them unprefixed), so this stays
+	// unprefixed BY DESIGN — it is not an API alias. Same handler as the
+	// /api/v1 variant below.
 	mux.HandleFunc("GET /artifacts/{id}", app.handleGetArtifact)
 	mux.HandleFunc("GET "+apiPrefix+"/artifacts/{id}", app.handleGetArtifact)
 	mux.HandleFunc("POST "+apiPrefix+"/tasks/{id}/opencode/start", app.handleOpenCodeStart)

@@ -146,7 +146,7 @@ func (a *App) handleRemoveAC(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleReorderAC → PUT / POST /api/v1/tasks/{id}/acceptance-criteria/reorder.
+// handleReorderAC → PUT /api/v1/tasks/{id}/acceptance-criteria/reorder (canonical method; POST is rejected with 405 + Allow: PUT).
 // Reorders existing criteria to match the provided seq order. Returns the updated
 // list of criteria with dense 1..n seq values.
 func (a *App) handleReorderAC(w http.ResponseWriter, r *http.Request) {

@@ -434,7 +434,7 @@ type acRemoveReq struct {
 	Actor actorInput `json:"actor"`
 }
 
-// acReorderReq is PUT/POST /tasks/{id}/acceptance-criteria/reorder.
+// acReorderReq is PUT /tasks/{id}/acceptance-criteria/reorder.
 type acReorderReq struct {
 	Actor actorInput `json:"actor"`
 	Seqs  []int      `json:"seqs"`
