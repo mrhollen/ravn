@@ -66,11 +66,12 @@ type claimCall struct {
 // decoding. (The apiclient unit tests already prove per-method wire behavior;
 // these assertions are tool-level wiring only.)
 type capturedCall struct {
-	method string
-	path   string
-	query  url.Values
-	body   string
-	auth   string
+	method  string
+	path    string
+	query   url.Values
+	headers http.Header
+	body    string
+	auth    string
 }
 
 // newMockUpstream stands up a fake ravn-server. Every route answers with
@@ -108,11 +109,12 @@ func newMockUpstream(t *testing.T) (*httptest.Server, *[]claimCall, *[]capturedC
 			b, _ = io.ReadAll(r.Body)
 		}
 		calls = append(calls, capturedCall{
-			method: r.Method,
-			path:   r.URL.Path,
-			query:  r.URL.Query(),
-			body:   string(b),
-			auth:   r.Header.Get("Authorization"),
+			method:  r.Method,
+			path:    r.URL.Path,
+			query:   r.URL.Query(),
+			headers: r.Header.Clone(),
+			body:    string(b),
+			auth:    r.Header.Get("Authorization"),
 		})
 		if strings.HasPrefix(r.URL.Path, "/api/v1/") && r.Header.Get("Authorization") != "Bearer secret-token" {
 			t.Errorf("upstream: %s %s Authorization = %q, want Bearer secret-token", r.Method, r.URL.Path, r.Header.Get("Authorization"))
@@ -1990,12 +1992,11 @@ func TestAddCommentCompleteACAttachArtifactRoundTrip(t *testing.T) {
 			t.Errorf("remove_ac result = %s", firstText(t, res))
 		}
 		cc := findCall(t, *calls, http.MethodDelete, "/api/v1/tasks/01ARZ3NDEKTSV4RRFFQ69G5FAV/acceptance-criteria/2")
-		var sent apiclient.ACRemoveRequest
-		if err := json.Unmarshal([]byte(cc.body), &sent); err != nil {
-			t.Fatalf("remove_ac upstream body not JSON: %v (%s)", err, cc.body)
+		if len(cc.body) != 0 {
+			t.Errorf("remove_ac upstream body = %q, want empty (actor rides headers only)", cc.body)
 		}
-		if sent.Actor.Name != "runner-2" || sent.Actor.Type != "agent" {
-			t.Errorf("remove_ac upstream body = %s", cc.body)
+		if cc.headers.Get("X-Actor-Name") != "runner-2" || cc.headers.Get("X-Actor-Type") != "agent" {
+			t.Errorf("remove_ac upstream actor headers = %v", cc.headers)
 		}
 	})
 
@@ -2205,12 +2206,11 @@ func TestRelateTasksAddRemoveRoundTrip(t *testing.T) {
 		t.Errorf("relate_tasks(remove) result = %s", firstText(t, res))
 	}
 	ccDel := findCall(t, *calls, http.MethodDelete, "/api/v1/tasks/01ARZ3NDEKTSV4RRFFQ69G5FAV/relations/01B2C3D4E5F6A7B8C9D0E1F2A3/blocked-by")
-	var del apiclient.UnrelateTaskRequest
-	if err := json.Unmarshal([]byte(ccDel.body), &del); err != nil {
-		t.Fatalf("relate_tasks(remove) upstream body not JSON: %v (%s)", err, ccDel.body)
+	if len(ccDel.body) != 0 {
+		t.Errorf("relate_tasks(remove) upstream body = %q, want empty (actor rides headers only)", ccDel.body)
 	}
-	if del.Actor.Name != "default-agent" { // no actor passed → container default fallback
-		t.Errorf("relate_tasks(remove) upstream body = %s", ccDel.body)
+	if ccDel.headers.Get("X-Actor-Name") != "default-agent" { // no actor passed → container default fallback
+		t.Errorf("relate_tasks(remove) upstream actor headers = %v", ccDel.headers)
 	}
 
 	// A second, different parent → isError with the 409 body VERBATIM.

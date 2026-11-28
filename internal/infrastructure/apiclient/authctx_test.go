@@ -46,7 +46,7 @@ func TestAuthTokenFor_Precedence(t *testing.T) {
 }
 
 // TestAuthTokenFor_UploadPathHonorsOverride proves the multipart path (which
-// builds its own request outside doPathWithHeaders) honors the same rule.
+// builds its own request outside the JSON funnel (bypasses call)) honors the same rule.
 func TestAuthTokenFor_UploadPathHonorsOverride(t *testing.T) {
 	c, _ := newTestServer(t, "shared", capturing(t, func(cap *capture, w http.ResponseWriter) {
 		if got := cap.header.Get("Authorization"); got != "Bearer per-agent" {

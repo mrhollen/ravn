@@ -56,8 +56,8 @@ func TestProjectReport_SendsParamsAndDecodes(t *testing.T) {
 }
 
 // OmittedParamsWhenNotMeaningful — table: a non-positive stalled window and an
-// empty since must BOTH send no query params (orNil turns the empty url.Values
-// into nil so the request has no "?" at all).
+// empty since must BOTH send no query params (an empty url.Values is skipped
+// so the request has no "?" at all).
 func TestProjectReport_OmitsParamsWhenNotMeaningful(t *testing.T) {
 	cases := []struct {
 		name    string

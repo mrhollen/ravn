@@ -358,12 +358,6 @@ type ACAddRequest struct {
 	Text  string `json:"text"`
 }
 
-// ACRemoveRequest is the body of DELETE /tasks/{id}/acceptance-criteria/{seq}.
-// The actor is required (else 400) for activity log attribution.
-type ACRemoveRequest struct {
-	Actor Actor `json:"actor"`
-}
-
 // ACEditTextRequest is PATCH /tasks/{id}/acceptance-criteria/{seq} for editing
 // criterion text. Text must be non-empty after trimming (else 400).
 type ACEditTextRequest struct {
@@ -390,13 +384,6 @@ type RelationRequest struct {
 	Actor   Actor  `json:"actor"`
 	OtherID string `json:"other_id"`
 	Kind    string `json:"kind"`
-}
-
-// UnrelateTaskRequest is the optional body of DELETE /tasks/{id}/relations/
-// {other_id}/{kind}. It must carry a valid actor when present (the removal
-// appends an event recording who removed it).
-type UnrelateTaskRequest struct {
-	Actor Actor `json:"actor"`
 }
 
 // ProjectReport is the response of GET /projects/{id}/report — the single-call

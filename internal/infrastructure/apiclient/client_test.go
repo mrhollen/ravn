@@ -860,17 +860,16 @@ func TestAddAC_PathAndBody(t *testing.T) {
 	}
 }
 
-func TestRemoveAC_PathAndBody_204(t *testing.T) {
+func TestRemoveAC_PathAndHeaders_204(t *testing.T) {
 	c, _ := newTestServer(t, "", capturing(t, func(cap *capture, w http.ResponseWriter) {
 		if cap.method != http.MethodDelete || cap.path != "/api/v1/tasks/T1/acceptance-criteria/2" {
 			t.Errorf("got %s %s", cap.method, cap.path)
 		}
-		var req ACRemoveRequest
-		if err := json.Unmarshal(cap.body, &req); err != nil {
-			t.Fatalf("body not JSON: %v (%s)", err, cap.body)
+		if len(cap.body) != 0 {
+			t.Errorf("body = %q, want empty (actor rides headers only)", cap.body)
 		}
-		if req.Actor.Name != "runner-2" {
-			t.Errorf("request = %+v", req)
+		if cap.header.Get("X-Actor-Name") != "runner-2" || cap.header.Get("X-Actor-Type") != "agent" {
+			t.Errorf("actor headers = %v", cap.header)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -981,17 +980,16 @@ func TestRelateTasks_BodyDecode(t *testing.T) {
 	}
 }
 
-func TestUnrelateTasks_DeleteWithActorBody_204(t *testing.T) {
+func TestUnrelateTasks_DeleteWithActorHeaders_204(t *testing.T) {
 	c, _ := newTestServer(t, "", capturing(t, func(cap *capture, w http.ResponseWriter) {
 		if cap.method != http.MethodDelete || cap.path != "/api/v1/tasks/T1/relations/T2/blocked-by" {
 			t.Errorf("got %s %s", cap.method, cap.path)
 		}
-		var req UnrelateTaskRequest
-		if err := json.Unmarshal(cap.body, &req); err != nil {
-			t.Fatalf("delete body not JSON: %v (%q)", err, cap.body)
+		if len(cap.body) != 0 {
+			t.Errorf("body = %q, want empty (actor rides headers only)", cap.body)
 		}
-		if req.Actor.Name != "eve" || req.Actor.Type != "human" {
-			t.Errorf("actor = %+v", req.Actor)
+		if cap.header.Get("X-Actor-Name") != "eve" || cap.header.Get("X-Actor-Type") != "human" {
+			t.Errorf("actor headers = %v", cap.header)
 		}
 		w.WriteHeader(http.StatusNoContent) // 204, no body
 	}))
@@ -1073,8 +1071,8 @@ func jsonOfLen(n int) string {
 // body larger than maxResponseBytes must surface the specific descriptive
 // error (never the opaque "unexpected end of JSON input" that decoding a
 // silently truncated body would produce), while bodies at-or-below the limit
-// keep decoding normally. Both read sites are covered: the shared doPath path
-// and UploadArtifact's own response read.
+// keep decoding normally. Both read sites are covered: the JSON funnel and
+// UploadArtifact's multipart path (both share the send helper).
 func TestResponseBodySizeLimit(t *testing.T) {
 	oversized := strings.Repeat("a", maxResponseBytes+123)
 
@@ -1084,7 +1082,7 @@ func TestResponseBodySizeLimit(t *testing.T) {
 		wantErr string // exact expected message
 	}{
 		{
-			name: "over limit via doPath",
+			name: "over limit via JSON funnel",
 			call: func(c *Client) error {
 				_, err := c.ListProjects(context.Background())
 				return err
