@@ -6,7 +6,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  CROWBAN_LEGACY_LS_THEME,
   LS_THEME,
+  THEME_LS_KEYS,
   isThemeMode,
   persistTheme,
   readStoredTheme,
@@ -83,4 +85,45 @@ test("theme: resolveDark — explicit modes pin, system follows the OS preferenc
   assert.equal(resolveDark("dark", true), true);
   assert.equal(resolveDark("system", true), true);
   assert.equal(resolveDark("system", false), false);
+});
+
+test("theme: readStoredTheme — oldest crowban legacy key fallback + precedence", () => {
+  safeStorage.clear();
+  // only the oldest (crowban-era) key present → it wins over system
+  safeStorage.setItem(CROWBAN_LEGACY_LS_THEME, "dark");
+  assert.equal(readStoredTheme(), "dark");
+  // newest key beats the crowban key
+  safeStorage.setItem(LS_THEME, "light");
+  assert.equal(readStoredTheme(), "light");
+  // ravn.theme (intermediate legacy) beats the crowban key
+  safeStorage.clear();
+  safeStorage.setItem(LEGACY_KEY, "light");
+  safeStorage.setItem(CROWBAN_LEGACY_LS_THEME, "dark");
+  assert.equal(readStoredTheme(), "light");
+  // malformed value on the newest key short-circuits (no fall-through) → system
+  safeStorage.clear();
+  safeStorage.setItem(LS_THEME, "not-a-mode");
+  safeStorage.setItem(LEGACY_KEY, "also-bad");
+  safeStorage.setItem(CROWBAN_LEGACY_LS_THEME, "dark");
+  assert.equal(readStoredTheme(), "system"); // first NON-NULL key wins; malformed does not fall through
+  safeStorage.clear();
+  safeStorage.setItem(CROWBAN_LEGACY_LS_THEME, "not-a-mode");
+  assert.equal(readStoredTheme(), "system");
+});
+
+test("theme: persistTheme writes every key in THEME_LS_KEYS (current + all legacy)", () => {
+  safeStorage.clear();
+  persistTheme("dark");
+  for (const key of THEME_LS_KEYS) {
+    assert.equal(safeStorage.getItem(key), "dark", `persistTheme wrote ${key}`);
+  }
+  // ...and no OTHER ravn-ish theme key is left stale from a previous choice
+  safeStorage.clear();
+  persistTheme("system");
+  for (const key of THEME_LS_KEYS) {
+    assert.equal(safeStorage.getItem(key), "system", `persistTheme overwrote ${key}`);
+  }
+  // the exported key list is exactly [newest, legacy, crowban] in precedence order
+  assert.deepEqual([...THEME_LS_KEYS], ["ravn_theme", "ravn.theme", "crowban.theme"]);
+  safeStorage.clear();
 });
