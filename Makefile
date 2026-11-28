@@ -8,7 +8,7 @@ IMAGE   ?= ravn:latest
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: help fmt vet build test ui e2e up build-up down logs smoke backup
+.PHONY: help fmt vet lint build test ui e2e up build-up down logs smoke backup
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-8s %s\n", $$1, $$2}'
@@ -19,6 +19,9 @@ fmt: ## gofmt all Go code
 vet: ## go vet + gofmt check (gofmt -l must print nothing)
 	@unformatted=$$(gofmt -l .); if [ -n "$$unformatted" ]; then echo "gofmt needed on:"; echo "$$unformatted"; exit 1; fi
 	go vet ./...
+
+lint: ## onion-layering lint (depguard, .golangci.yml) — install + run, used by CI
+	bash scripts/ci/lint.sh
 
 build: ## compile both static binaries into bin/ (ravn-server, ravn-mcp)
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/ravn-server ./cmd/ravn-server

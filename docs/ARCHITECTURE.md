@@ -20,12 +20,19 @@ Accepted tradeoffs (deliberate):
 
 **Single Go module.** Repo root = module root; module path = your repo URL (shown below as `github.com/mrhollen/ravn` — rename if different). The MCP binary never touches SQLite or use-cases: it is a pure protocol adapter that translates MCP tool calls into REST calls to the main server. A single module lets both binaries share the domain vocabulary (status names, relation kinds, actor types) and one `go.sum`, with no release-cadence divergence; two modules would only add path ceremony for zero isolation benefit at this scale.
 
-**Dependency rule (strict, enforceable by review/`depguard` later):**
+**Dependency rule (strict, enforced by CI via depguard — see below):**
 - `domain/` imports **Go stdlib only**. No third-party packages, no other project packages.
 - `application/` imports `domain/` + **ports it defines itself** (`application/ports.go`). No persistence, no HTTP, no MCP, no stdlib I/O beyond `context/time/errors/fmt`.
 - `infrastructure/**` imports `domain/` + `application/` (to implement ports). **All third-party imports in the repo live here** (SQLite driver, ULID) or in `cmd/` composition roots.
 - `api/` (REST adapter) and `mcp/` (MCP adapter) import `application/` + `domain/` — **never** `infrastructure/`.
 - `cmd/*` (composition roots) is the only place that imports everything and wires concrete implementations into ports.
+- Neutral leaf packages `internal/env` and `internal/httpkit` import **stdlib only** and are safe to import from any outer layer.
+
+**Enforced via depguard.** Onion rules are enforced in CI by golangci-lint (v2.15.0, pinned in `scripts/ci/lint.sh`) with ONLY the depguard linter enabled, configured in `.golangci.yml` and invoked by `scripts/ci/lint.sh` (both `.github/workflows/ci.yml` and `.forgejo/workflows/ci.yml`). Violations fail the job. `*_test.go` files in the REST/MCP adapter packages are exempt — their integration tests wire the full stack (sqlite/clock/pubsub/httpapi) by design, the same role a composition root plays.
+
+**Sanctioned exceptions** (the only infrastructure edges allowed into the adapters, both file-scoped/rules-scoped in `.golangci.yml`):
+1. `internal/interface/http/config.go` imports `internal/infrastructure/apiclient` — it delegates `ParseIdentityOpen` to the shared parser so the server and the mcp binary share ONE strict-parse definition (kept byte-for-byte identical by design).
+2. `internal/mcp` imports `internal/infrastructure/apiclient` — it is the package's HTTP transport to the main server (its core reason for existing). Note: the mcp adapter does NOT import `application` — its rules follow the real code.
 
 ```
 ravn/                                 # go.mod: module github.com/mrhollen/ravn

@@ -1,0 +1,99 @@
+version: "2"
+
+# Onion-layering enforcement (docs/ARCHITECTURE.md §2).
+# Only the depguard linter is enabled — every other linter stays off so this
+# step is green on current code and focused purely on import-layering rules.
+# The golangci-lint version is pinned in scripts/ci/lint.sh (v2.15.0); this
+# config uses the v2 syntax (version: "2").
+linters:
+  default: none
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        # internal/domain: CORE. Go stdlib only — no internal packages, no third party.
+        domain:
+          files:
+            - "**/internal/domain/**"
+          allow:
+            - "$gostd"
+
+        # internal/env, internal/httpkit: neutral leaf packages — stdlib only.
+        neutral-leaf:
+          files:
+            - "**/internal/env/**"
+            - "**/internal/httpkit/**"
+          allow:
+            - "$gostd"
+
+        # internal/application: use-cases. domain + the neutral leaves + stdlib.
+        application:
+          files:
+            - "**/internal/application/**"
+          allow:
+            - "$gostd"
+            - "github.com/mrhollen/ravn/internal/domain"
+            - "github.com/mrhollen/ravn/internal/env"
+            - "github.com/mrhollen/ravn/internal/httpkit"
+
+        # internal/infrastructure/**: ADAPTERS. domain + application + the neutral
+        # leaves + stdlib + third-party (sqlite driver, ULID, mcp-go, ...).
+        # Never the adapters or the composition roots.
+        infrastructure:
+          files:
+            - "**/internal/infrastructure/**"
+          deny:
+            - pkg: "github.com/mrhollen/ravn/internal/interface"
+              desc: "infrastructure must not import the REST adapter"
+            - pkg: "github.com/mrhollen/ravn/internal/mcp"
+              desc: "infrastructure must not import the MCP adapter"
+            - pkg: "github.com/mrhollen/ravn/cmd"
+              desc: "infrastructure must not import composition roots"
+
+        # internal/interface/http (REST adapter): application + domain + the neutral
+        # leaves + stdlib. Everything else is denied (incl. all other
+        # infrastructure) — except the file-scoped exception below.
+        rest-adapter:
+          files:
+            - "**/internal/interface/http/**"
+            - "!**/internal/interface/http/config.go"
+            # Integration tests in this package wire the full stack by design
+            # (identical to the composition root) — exempt from the import rules.
+            - "!**/*_test.go"
+          allow:
+            - "$gostd"
+            - "github.com/mrhollen/ravn/internal/domain"
+            - "github.com/mrhollen/ravn/internal/application"
+            - "github.com/mrhollen/ravn/internal/env"
+            - "github.com/mrhollen/ravn/internal/httpkit"
+
+        # SANCTIONED EXCEPTION (docs/ARCHITECTURE.md §2): interface/http/config.go
+        # delegates ParseIdentityOpen to the shared apiclient parser — kept
+        # byte-for-byte identical with the ravn-mcp transport by design.
+        rest-adapter-exception-config:
+          files:
+            - "**/internal/interface/http/config.go"
+          allow:
+            - "$gostd"
+            - "github.com/mrhollen/ravn/internal/domain"
+            - "github.com/mrhollen/ravn/internal/infrastructure/apiclient"
+
+        # internal/mcp (MCP adapter): domain + neutral leaves + stdlib + the mcp-go
+        # SDK + its HTTP transport (apiclient — the package's one sanctioned
+        # infrastructure import; it IS the adapter's transport). NOTE: does not
+        # import application, matching reality (see ARCHITECTURE.md §2).
+        mcp-adapter:
+          files:
+            - "**/internal/mcp/**"
+            # Integration tests in this package wire the full stack by design.
+            - "!**/*_test.go"
+          allow:
+            - "$gostd"
+            - "github.com/mrhollen/ravn/internal/domain"
+            - "github.com/mrhollen/ravn/internal/env"
+            - "github.com/mrhollen/ravn/internal/httpkit"
+            - "github.com/mrhollen/ravn/internal/infrastructure/apiclient"
+            - "github.com/mark3labs/mcp-go"
+
+        # cmd/* are composition roots — intentionally unlisted (may import all layers).
