@@ -66,7 +66,7 @@ func TestMessageHandlerWithSessionFallback(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			})
 
-			handler := messageHandlerWithSessionFallback(innerHandler)
+			handler := mcp.MessageHandlerWithSessionFallback(innerHandler)
 
 			req := httptest.NewRequest(http.MethodPost, tc.url, nil)
 			if tc.header != "" {
@@ -106,9 +106,9 @@ func TestMuxRouting_StreamableAndSSE(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", streamable)
 	mux.Handle("/sse", sse.SSEHandler())
-	mux.Handle("/message", messageHandlerWithSessionFallback(sse.MessageHandler()))
+	mux.Handle("/message", mcp.MessageHandlerWithSessionFallback(sse.MessageHandler()))
 
-	ts := httptest.NewServer(withLogging(nil, withModernMCPCompat(mux)))
+	ts := httptest.NewServer(mcp.WithLogging(nil, mcp.WithModernMCPCompat(mux)))
 	defer ts.Close()
 
 	// 1. POST /mcp handles initialize
@@ -221,7 +221,7 @@ func TestWithAuth_DisabledWhenTokenEmpty(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	handler := withAuth("", inner)
+	handler := mcp.WithAuth("", inner)
 
 	for _, p := range []string{"/mcp", "/sse", "/message", "/healthz"} {
 		innerCalled = false
@@ -250,7 +250,7 @@ func TestWithAuth_RejectsMissingOrInvalidToken(t *testing.T) {
 		innerCalled = true
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withAuth(secret, inner)
+	handler := mcp.WithAuth(secret, inner)
 
 	cases := []struct {
 		name       string
@@ -307,7 +307,7 @@ func TestWithAuth_AcceptsValidBearerToken(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withAuth(secret, inner)
+	handler := mcp.WithAuth(secret, inner)
 
 	headers := []string{
 		"Bearer " + secret,
@@ -348,7 +348,7 @@ func TestWithAuth_AcceptsWellFormedPerAgentTokens(t *testing.T) {
 		seenHeader = r.Header.Get("Authorization")
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withAuth(secret, inner)
+	handler := mcp.WithAuth(secret, inner)
 
 	for _, p := range []string{"/mcp", "/sse", "/message"} {
 		t.Run(p, func(t *testing.T) {
@@ -374,7 +374,7 @@ func TestWithAuth_AcceptsQueryParamFallback(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withAuth(secret, inner)
+	handler := mcp.WithAuth(secret, inner)
 
 	for _, p := range []string{"/sse?token=" + secret, "/mcp?token=" + secret, "/message?sessionId=123&token=" + secret} {
 		t.Run(p, func(t *testing.T) {
@@ -393,7 +393,7 @@ func TestWithAuth_HealthzNeverGated(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withAuth(secret, inner)
+	handler := mcp.WithAuth(secret, inner)
 
 	cases := []struct {
 		name   string
@@ -440,9 +440,9 @@ func TestValidBearerToken(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got := validBearerToken(tt.header, tt.expected)
+		got := mcp.ValidBearerToken(tt.header, tt.expected)
 		if got != tt.want {
-			t.Errorf("validBearerToken(%q, %q) = %v, want %v", tt.header, tt.expected, got, tt.want)
+			t.Errorf("mcp.ValidBearerToken(%q, %q) = %v, want %v", tt.header, tt.expected, got, tt.want)
 		}
 	}
 }
@@ -467,9 +467,9 @@ func TestIsMCPRoute(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got := isMCPRoute(tt.path)
+		got := mcp.IsMCPRoute(tt.path)
 		if got != tt.want {
-			t.Errorf("isMCPRoute(%q) = %v, want %v", tt.path, got, tt.want)
+			t.Errorf("mcp.IsMCPRoute(%q) = %v, want %v", tt.path, got, tt.want)
 		}
 	}
 }
@@ -497,10 +497,10 @@ func TestWithAuth_EndToEndStack(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", streamable)
 	mux.Handle("/sse", sse.SSEHandler())
-	mux.Handle("/message", messageHandlerWithSessionFallback(sse.MessageHandler()))
+	mux.Handle("/message", mcp.MessageHandlerWithSessionFallback(sse.MessageHandler()))
 	mux.HandleFunc("GET /healthz", mcp.HealthzHandler(client))
 
-	ts := httptest.NewServer(withLogging(nil, withAuth(secret, withModernMCPCompat(mux))))
+	ts := httptest.NewServer(mcp.WithLogging(nil, mcp.WithAuth(secret, mcp.WithModernMCPCompat(mux))))
 	defer ts.Close()
 
 	// 1. Unauthenticated POST /mcp -> 401
@@ -594,7 +594,7 @@ func TestWithModernMCPCompat_PayloadLimits(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	handler := withModernMCPCompat(inner)
+	handler := mcp.WithModernMCPCompat(inner)
 
 	t.Run("normal request within limit has protocolVersion backfilled", func(t *testing.T) {
 		innerCalled = false
@@ -670,7 +670,7 @@ func TestWithModernMCPCompat_PayloadLimits(t *testing.T) {
 		innerCalled = false
 		// Large payload (> 4MB)
 		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-		req.ContentLength = int64(defaultMaxMCPPayloadBytes + 1)
+		req.ContentLength = int64(mcp.DefaultMaxMCPPayloadBytes + 1)
 		req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 		rec := httptest.NewRecorder()
 
@@ -729,12 +729,12 @@ func TestResolveIdentityOpen(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			open, valid, err := resolveIdentityOpen(tc.value)
+			open, valid, err := mcp.ResolveIdentityOpen(tc.value)
 			if (err != nil) != tc.wantErr {
-				t.Fatalf("resolveIdentityOpen(%q) error = %v, want error %v", tc.value, err, tc.wantErr)
+				t.Fatalf("mcp.ResolveIdentityOpen(%q) error = %v, want error %v", tc.value, err, tc.wantErr)
 			}
 			if open != tc.wantOpen {
-				t.Errorf("resolveIdentityOpen(%q) open = %v, want %v", tc.value, open, tc.wantOpen)
+				t.Errorf("mcp.ResolveIdentityOpen(%q) open = %v, want %v", tc.value, open, tc.wantOpen)
 			}
 			if tc.wantErr {
 				if len(valid) != len(tc.wantValid) || valid[0] != tc.wantValid[0] {
@@ -764,7 +764,7 @@ func TestWithModernMCPCompat_OversizedUndeclaredBodyRejected(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withModernMCPCompat(inner)
+	handler := mcp.WithModernMCPCompat(inner)
 
 	t.Setenv("MCP_MAX_PAYLOAD_BYTES", "64") // cap the read at 64+1 bytes
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(strings.Repeat("y", 128)))
@@ -805,7 +805,7 @@ func TestWithModernMCPCompat_BatchArrayBackfilledPerMessage(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusOK)
 		})
-		handler := withModernMCPCompat(inner)
+		handler := mcp.WithModernMCPCompat(inner)
 		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 		req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 		rec := httptest.NewRecorder()
@@ -870,7 +870,7 @@ func TestWithModernMCPCompat_MalformedArrayBodyDoesNotPanicAndRestores(t *testin
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withModernMCPCompat(inner)
+	handler := mcp.WithModernMCPCompat(inner)
 
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(original))
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
@@ -908,7 +908,7 @@ func TestWithModernMCPCompat_EmptyBodyRestoredReadable(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withModernMCPCompat(inner)
+	handler := mcp.WithModernMCPCompat(inner)
 
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(""))
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
@@ -944,7 +944,7 @@ func TestWithModernMCPCompat_SingleObjectBodyRestoredAndBackfilled(t *testing.T)
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withModernMCPCompat(inner)
+	handler := mcp.WithModernMCPCompat(inner)
 
 	payload := `{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(payload))
@@ -1209,7 +1209,7 @@ func corsDoPreflight(t *testing.T, tsURL, targetPath, origin string) *http.Respo
 // Inspector sends. This stands in for "the Inspector can connect without CORS
 // errors" on the default local configuration.
 func TestCORSPreflight_McpAndSSEEndpoints(t *testing.T) {
-	t.Setenv(corsOriginsEnv, "") // blank → default "*" policy
+	t.Setenv(mcp.CORSOriginsEnv, "") // blank → default "*" policy
 	handler, _, _ := buildHandlerStack(nil, "http://ravn-server:8080", "", "test-agent", true)
 	ts := httptest.NewServer(handler) // ephemeral port; never a fixed one
 	defer ts.Close()
@@ -1237,7 +1237,7 @@ func TestCORSPreflight_McpAndSSEEndpoints(t *testing.T) {
 // preflight layer — and that they deliberately carry no
 // Access-Control-Allow-Credentials.
 func TestCORS_CrossOriginSimpleRequestCarriesAllowOrigin(t *testing.T) {
-	t.Setenv(corsOriginsEnv, "") // blank → default "*" policy
+	t.Setenv(mcp.CORSOriginsEnv, "") // blank → default "*" policy
 	handler, _, _ := buildHandlerStack(nil, "http://ravn-server:8080", "", "test-agent", true)
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
@@ -1296,7 +1296,7 @@ func TestCORS_CrossOriginSimpleRequestCarriesAllowOrigin(t *testing.T) {
 // real requests are still rejected.
 func TestCORSPreflight_AnsweredBeforeAuthWhenTokenSet(t *testing.T) {
 	const secret = "cors-auth-secret"
-	t.Setenv(corsOriginsEnv, "") // blank → default "*" policy
+	t.Setenv(mcp.CORSOriginsEnv, "") // blank → default "*" policy
 	handler, _, _ := buildHandlerStack(nil, "http://ravn-server:8080", secret, "test-agent", true)
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
@@ -1327,7 +1327,7 @@ func TestCORSPreflight_AnsweredBeforeAuthWhenTokenSet(t *testing.T) {
 // (the browser then fails their handshake), and comma-separated entries all
 // work.
 func TestCORS_OriginsEnvOverrideHonored(t *testing.T) {
-	t.Setenv(corsOriginsEnv, "https://inspector.example.com , https://lan-ravn.example")
+	t.Setenv(mcp.CORSOriginsEnv, "https://inspector.example.com , https://lan-ravn.example")
 	handler, _, _ := buildHandlerStack(nil, "http://ravn-server:8080", "", "test-agent", true)
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
@@ -1415,9 +1415,9 @@ func TestCORSPreflight_AllowedOriginsParsing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run("env="+tc.env, func(t *testing.T) {
-			t.Setenv(corsOriginsEnv, tc.env)
-			if got := corsAllowedOrigins(); !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("corsAllowedOrigins() with env=%q = %v, want %v", tc.env, got, tc.want)
+			t.Setenv(mcp.CORSOriginsEnv, tc.env)
+			if got := mcp.CORSAllowedOrigins(); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("mcp.CORSAllowedOrigins() with env=%q = %v, want %v", tc.env, got, tc.want)
 			}
 		})
 	}
@@ -1443,8 +1443,8 @@ func TestCORSPreflight_ResolveOrigin(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := corsResolveOrigin(tc.allowed, tc.origin); got != tc.want {
-				t.Fatalf("corsResolveOrigin(%v, %q) = %q, want %q", tc.allowed, tc.origin, got, tc.want)
+			if got := mcp.CORSResolveOrigin(tc.allowed, tc.origin); got != tc.want {
+				t.Fatalf("mcp.CORSResolveOrigin(%v, %q) = %q, want %q", tc.allowed, tc.origin, got, tc.want)
 			}
 		})
 	}

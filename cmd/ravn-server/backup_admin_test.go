@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/mrhollen/ravn/internal/infrastructure/sqlite"
+	httpapi "github.com/mrhollen/ravn/internal/interface/http"
 )
 
 // startAdminBackupServer serves the production router with a seeded temp DB and
@@ -239,10 +240,10 @@ func TestResolveBackupBase_DerivesFromDataDir(t *testing.T) {
 	if db.Path != dataPath {
 		t.Fatalf("pool.Path = %q, want %q (file branch must record the path)", db.Path, dataPath)
 	}
-	got := resolveBackupBase(db.Path)
+	got := httpapi.ResolveBackupBase(db.Path)
 	want := filepath.Join(dir, "nested", "backups")
 	if got != want {
-		t.Errorf("resolveBackupBase(pool.Path) = %q, want %q", got, want)
+		t.Errorf("ResolveBackupBase(pool.Path) = %q, want %q", got, want)
 	}
 }
 

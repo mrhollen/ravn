@@ -22,6 +22,7 @@ import (
 
 	"github.com/mrhollen/ravn/internal/infrastructure/pubsub"
 	"github.com/mrhollen/ravn/internal/infrastructure/sqlite"
+	httpapi "github.com/mrhollen/ravn/internal/interface/http"
 )
 
 // Vite-shaped dist fixtures (ARCHITECTURE §7: hashed assets/* + index.html).
@@ -951,7 +952,7 @@ func TestStaticServingDoesNotShadowMetrics(t *testing.T) {
 }
 
 func TestHTTPServer_ConfiguredTimeouts(t *testing.T) {
-	srv := newHTTPServer(":8080", http.NotFoundHandler())
+	srv := httpapi.NewHTTPServer(":8080", http.NotFoundHandler())
 	if srv.ReadHeaderTimeout < 5*time.Second {
 		t.Errorf("ReadHeaderTimeout = %v, want >= 5s", srv.ReadHeaderTimeout)
 	}
@@ -976,7 +977,7 @@ func TestHTTPServer_IdleTimeoutClosesKeepAlive(t *testing.T) {
 		w.Write([]byte("ok"))
 	})
 
-	srv := newHTTPServerWithTimeouts(ln.Addr().String(), handler, 5*time.Second, 15*time.Second, 100*time.Millisecond)
+	srv := httpapi.NewHTTPServerWithTimeouts(ln.Addr().String(), handler, 5*time.Second, 15*time.Second, 100*time.Millisecond)
 	go srv.Serve(ln) //nolint:errcheck
 	defer srv.Close()
 
@@ -1027,7 +1028,7 @@ func TestHTTPServer_ReadTimeoutSeversSlowBody(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	srv := newHTTPServerWithTimeouts(ln.Addr().String(), handler, 5*time.Second, 100*time.Millisecond, 1*time.Second)
+	srv := httpapi.NewHTTPServerWithTimeouts(ln.Addr().String(), handler, 5*time.Second, 100*time.Millisecond, 1*time.Second)
 	go srv.Serve(ln) //nolint:errcheck
 	defer srv.Close()
 
@@ -1071,7 +1072,7 @@ func TestGracefulShutdown_WithActiveSSEStreams(t *testing.T) {
 	}
 	defer ln.Close()
 
-	srv := newHTTPServer(ln.Addr().String(), router)
+	srv := httpapi.NewHTTPServer(ln.Addr().String(), router)
 	go srv.Serve(ln) //nolint:errcheck
 	defer srv.Close()
 

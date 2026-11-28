@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -459,32 +458,5 @@ func TestEnvOr(t *testing.T) {
 				t.Errorf("env.EnvOr(%q, \"the-default\") = %q, want %q", probe, got, tc.want)
 			}
 		})
-	}
-}
-
-// TestWriteJSONMarshalError pins the health-response error branch: an
-// unmarshalable value (a channel fails json.Marshal) yields a 500 with the
-// marshal failure named instead of panicking the handler. The happy path is
-// asserted alongside as a sanity check on the shape used by /healthz.
-func TestWriteJSONMarshalError(t *testing.T) {
-	rec := httptest.NewRecorder()
-	writeJSON(rec, http.StatusOK, make(chan int))
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("writeJSON(marshal-failing value) status = %d, want 500 (body %s)", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "failed to marshal response") {
-		t.Errorf("error body = %q, want it to name the marshal failure", rec.Body.String())
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("marshal-fallback Content-Type = %q, want application/json (every response body is JSON)", ct)
-	}
-
-	ok := httptest.NewRecorder()
-	writeJSON(ok, http.StatusOK, healthResponse{Status: "ok", DB: "ok"})
-	if ok.Code != http.StatusOK || ok.Body.String() != `{"status":"ok","db":"ok"}` {
-		t.Errorf("writeJSON(happy path) = %d %q, want 200 %q", ok.Code, ok.Body.String(), `{"status":"ok","db":"ok"}`)
-	}
-	if ct := ok.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
 }

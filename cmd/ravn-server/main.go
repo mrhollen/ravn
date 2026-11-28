@@ -17,17 +17,14 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -89,7 +86,11 @@ func run(args []string, errW io.Writer) int {
 	// are checked before any server wiring so a misconfigured deployment still
 	// answers to the operator with exactly one line of result.
 	if *backup != "" || *integrityCheck != "" {
-		return runBackupOrIntegrityCheck(*data, *backup, *integrityCheck, errW)
+		return httpapi.RunBackupOrIntegrityCheck(*data, *backup, *integrityCheck, errW, httpapi.OneShotDeps{
+			Open:           sqlite.Open,
+			BackupTo:       sqlite.BackupTo,
+			IntegrityCheck: sqlite.IntegrityCheck,
+		})
 	}
 
 	lvl := parseLogLevel(*logLevel)
@@ -161,7 +162,7 @@ func run(args []string, errW io.Writer) int {
 	}()
 
 	broker := pubsub.NewBroker()
-	srv := newHTTPServer(*addr, newRouterWithPoolAndCORS(pool, *static, *token, *artifacts, broker, *corsOrigins))
+	srv := httpapi.NewHTTPServer(*addr, newRouterWithPoolAndCORS(pool, *static, *token, *artifacts, broker, *corsOrigins))
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -190,13 +191,6 @@ func run(args []string, errW io.Writer) int {
 	}
 	logger.Info("stopped")
 	return 0
-}
-
-// healthResponse is the /healthz body (ARCHITECTURE §8): 200 with db "ok" when
-// the SELECT 1 ping succeeds, 503 degraded otherwise.
-type healthResponse struct {
-	Status string `json:"status"` // "ok" | "degraded"
-	DB     string `json:"db"`     // "ok" | "error: …"
 }
 
 // newRouter builds the stdlib ServeMux with Go 1.22 method+wildcard patterns.
@@ -345,19 +339,12 @@ func newRouterWithPoolAndCORS(pool *sqlite.DBPool, staticDir, token, artifactsDi
 	// whenever a token is set. RAVN_PUBLIC_METRICS=true (explicit opt-in) keeps
 	// it publicly scrapable for Prometheus clients that cannot send an
 	// Authorization header; the empty-token local default stays open, as before.
-	mux.Handle("GET /metrics", gateRootMetrics(token, publicMetrics)(metricsHandler))
+	mux.Handle("GET /metrics", httpapi.GateRootMetrics(token, publicMetrics)(metricsHandler))
 	mux.Handle("GET /api/v1/metrics", metricsHandler)
 
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		dbStatus := sqlite.HealthPool(r.Context(), pool)
-		res := healthResponse{Status: "ok", DB: dbStatus}
-		code := http.StatusOK
-		if strings.HasPrefix(dbStatus, "error:") {
-			res.Status = "degraded"
-			code = http.StatusServiceUnavailable
-		}
-		writeJSON(w, code, res)
-	})
+	mux.HandleFunc("GET /healthz", httpapi.HealthzHandler(func(ctx context.Context) string {
+		return sqlite.HealthPool(ctx, pool)
+	}))
 
 	// POST /api/v1/admin/backup — zero-downtime hot backup (VACUUM INTO).
 	// Security: the route sits under the /api prefix, so the standard
@@ -373,57 +360,31 @@ func newRouterWithPoolAndCORS(pool *sqlite.DBPool, staticDir, token, artifactsDi
 	if pool != nil {
 		poolPath = pool.Path
 	}
-	backupBase := resolveBackupBase(poolPath)
-	mux.HandleFunc("POST /api/v1/admin/backup", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Dest string `json:"dest"`
+	backupBase := httpapi.ResolveBackupBase(poolPath)
+	var backupRunner httpapi.BackupRunner
+	if writerDB != nil {
+		backupRunner = func(ctx context.Context, dest string) (string, int64, error) {
+			out, n, err := sqlite.BackupTo(ctx, writerDB, backupBase, dest)
+			if err != nil {
+				switch {
+				case errors.Is(err, sqlite.ErrBackupPathInvalid):
+					return "", 0, &httpapi.BackupError{StatusCode: http.StatusBadRequest, Message: err.Error()}
+				case errors.Is(err, sqlite.ErrBackupExists):
+					return "", 0, &httpapi.BackupError{StatusCode: http.StatusConflict, Message: err.Error()}
+				}
+			}
+			return out, n, err
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error":   httpapi.ErrCodeInvalidInput,
-				"message": fmt.Sprintf("expected JSON body {\"dest\":\"<absolute path inside the backup base directory %s>\"} — e.g. {\"dest\":\"%s\"}", backupBase, filepath.Join(backupBase, "ravn-2026.db")),
-			})
-			return
-		}
-		if writerDB == nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{
-				"error":   httpapi.ErrCodeInternal,
-				"message": "no database connected to this server",
-			})
-			return
-		}
-		out, n, err := sqlite.BackupTo(r.Context(), writerDB, backupBase, req.Dest)
-		// Each branch writes EXACTLY ONE response (no fall-through — the first
-		// WriteHeader of a request is the only legal one).
-		switch {
-		case err == nil:
-			writeJSON(w, http.StatusOK, map[string]any{"path": out, "bytes": n})
-		case errors.Is(err, sqlite.ErrBackupPathInvalid):
-			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error":   httpapi.ErrCodeInvalidInput,
-				"message": err.Error(),
-			})
-		case errors.Is(err, sqlite.ErrBackupExists):
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error":   httpapi.ErrCodeConflict,
-				"message": err.Error(),
-			})
-		default:
-			slog.Error("admin hot backup failed", "err", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]any{
-				"error":   httpapi.ErrCodeInternal,
-				"message": "hot backup failed (VACUUM INTO error — see server log)",
-			})
-		}
-	})
+	}
+	mux.HandleFunc("POST /api/v1/admin/backup", httpapi.AdminBackupHandler(backupBase, backupRunner))
 
-	if hasIndexHTML(staticDir) {
+	if httpapi.HasIndexHTML(staticDir) {
 		// Slice 5a (ARCHITECTURE §7): the Go binary serves the Vite build with
 		// stdlib only — no web container. "GET /" is the least specific pattern
 		// on this mux, so it only ever sees GET/HEAD requests that no API or
 		// healthz pattern claimed.
 		public := os.DirFS(staticDir)
-		mux.Handle("GET /", spaFallback(public))
+		mux.Handle("GET /", httpapi.SPAFallback(public))
 		slog.Info("serving built web UI", "static_dir", staticDir)
 	} else {
 		// Graceful degradation (backend-only run, no built UI): keep the
@@ -442,118 +403,6 @@ func newRouterWithPoolAndCORS(pool *sqlite.DBPool, staticDir, token, artifactsDi
 	meteredHandler := metrics.Middleware(apiHandler)
 	corsHandler := httpapi.CORSMiddleware(corsOpts)(meteredHandler)
 	return httpapi.SecurityHeadersMiddleware()(corsHandler)
-}
-
-// hasIndexHTML reports whether dir exists and directly contains an index.html
-// file — the marker that a built web UI is present to serve.
-func hasIndexHTML(dir string) bool {
-	info, err := os.Stat(filepath.Join(dir, "index.html"))
-	return err == nil && !info.IsDir()
-}
-
-// spaFallback serves the built web UI from static via stdlib (FileServerFS).
-// A GET/HEAD whose path maps to a real file is served as-is with its content
-// type; any other request that is NOT under /api or /healthz falls back to
-// index.html so client-side routing deep links work. Paths under /api,
-// /healthz, or /metrics that still reach this handler are unknown routes — 404,
-// never index.html (the real patterns for them are more specific than "GET /"
-// and win first).
-//
-// Only real files are delegated to FileServer. Directories are deliberately NOT
-// served as-is: for any subdirectory without an index.html the stdlib emits an
-// auto-generated HTML listing — information disclosure of the asset tree.
-// Directory requests therefore fall through like any other unmatched route:
-// /api, /healthz, /metrics, or /artifacts prefixes 404; everything else gets
-// the SPA root index (client-side routing). This is intentional even if a
-// future subdirectory contains its own index.html — this handler never surfaces
-// subdirectory content via the file server.
-//
-// The fallback rewrites the path to "/" rather than "/index.html": FileServer
-// itself redirects any request whose path ends in "/index.html" to "./" (see
-// serveFile in net/http/fs.go), which would loop on deep links. Serving the
-// dist root is how FileServer delivers index.html anyway — 200, no redirect.
-func spaFallback(static fs.FS) http.Handler {
-	fileServer := http.FileServerFS(static)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Real files only — never directories: delegating a directory to
-		// FileServer would let the stdlib emit an auto-generated HTML listing
-		// for any subdirectory lacking index.html (information disclosure).
-		if info, err := fs.Stat(static, strings.TrimPrefix(r.URL.Path, "/")); err == nil && !info.IsDir() {
-			fileServer.ServeHTTP(w, r) // real file: served as-is with its content type
-			return
-		}
-		p := r.URL.Path
-		if p == "/api" || strings.HasPrefix(p, "/api/") || p == "/healthz" || strings.HasPrefix(p, "/healthz/") || p == "/metrics" || strings.HasPrefix(p, "/metrics/") || p == "/artifacts" || strings.HasPrefix(p, "/artifacts/") {
-			http.NotFound(w, r)
-			return
-		}
-		spa := r.Clone(r.Context())
-		u := *spa.URL
-		u.Path = "/" // no file here: serve the dist index and let the app route client-side
-		spa.URL = &u
-		fileServer.ServeHTTP(w, spa)
-	})
-}
-
-// resolveBackupBase returns the directory hot backups may be written into:
-// env RAVN_BACKUP_DIR wins; otherwise a "backups" subdirectory of the data
-// directory (RAVN_DATA=/data/ravn.db → /data/backups, i.e. on the ravn-data
-// volume in Docker). When no data path is known (raw *sql.DB pools built in
-// tests) it degrades to CWD-relative "backups" — still absolute-anchored and
-// validated by sqlite.ResolveBackupDest before any write.
-func resolveBackupBase(dataPath string) string {
-	if v := strings.TrimSpace(os.Getenv("RAVN_BACKUP_DIR")); v != "" {
-		return filepath.Clean(v)
-	}
-	if dataPath != "" && dataPath != ":memory:" {
-		return filepath.Join(filepath.Dir(dataPath), "backups")
-	}
-	return "backups"
-}
-
-// runBackupOrIntegrityCheck implements the one-shot maintenance modes and
-// returns the process exit code. Exactly one of backupDest / checkPath must be
-// non-empty (enforced before the call). Each mode prints EXACTLY ONE line of
-// result to w and never starts the HTTP server:
-//
-//	-backup <dest>            open the DB, VACUUM INTO a hot snapshot at dest
-//	                          (validated against the backup base dir), verify it
-//	                          with PRAGMA integrity_check → 0 on ok.
-//	-integrity-check <file>   fresh read-only PRAGMA integrity_check → 0 on "ok".
-func runBackupOrIntegrityCheck(dataPath, backupDest, checkPath string, w io.Writer) int {
-	if backupDest != "" && checkPath != "" {
-		fmt.Fprintln(w, "ravn-server: -backup and -integrity-check are mutually exclusive")
-		return 2
-	}
-	ctx := context.Background()
-
-	if checkPath != "" {
-		if err := sqlite.IntegrityCheck(ctx, checkPath); err != nil {
-			fmt.Fprintf(w, "integrity_check FAIL: %v\n", err)
-			return 1
-		}
-		fmt.Fprintf(w, "integrity_check ok: %s\n", checkPath)
-		return 0
-	}
-
-	db, closeDB, err := sqlite.Open(ctx, dataPath)
-	if err != nil {
-		fmt.Fprintf(w, "backup failed: open database %q: %v\n", dataPath, err)
-		return 1
-	}
-	defer func() { _ = closeDB() }()
-
-	out, n, err := sqlite.BackupTo(ctx, db, resolveBackupBase(dataPath), backupDest)
-	if err != nil {
-		fmt.Fprintf(w, "backup failed: %v\n", err)
-		return 1
-	}
-	if iErr := sqlite.IntegrityCheck(ctx, out); iErr != nil {
-		fmt.Fprintf(w, "backup written but integrity_check FAIL: %s (%d bytes) — %v\n", out, n, iErr)
-		return 1
-	}
-	fmt.Fprintf(w, "backup ok: %s (%d bytes) integrity_check=ok\n", out, n)
-	return 0
 }
 
 // defaultArtifactsDir returns "/artifacts" if present as a directory (e.g. In Docker),
@@ -580,59 +429,5 @@ func parseLogLevel(s string) slog.Level {
 		return slog.LevelError
 	default:
 		return slog.LevelInfo
-	}
-}
-
-// writeJSON serializes v as a JSON response with the given status. A marshal
-// failure is a bug (healthResponse cannot fail to marshal); it degrades to a
-// 500 with the standard JSON error envelope — raw bytes with Content-Type
-// application/json, NOT http.Error's text/plain + trailing newline, because
-// every server response body is JSON (API.md contract).
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	body, err := json.Marshal(v)
-	if err != nil {
-		slog.Error("marshal response failed; writing JSON fallback", "err", err)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte(`{"error":"internal","message":"failed to marshal response"}`)) //nolint:errcheck
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	w.Write(body) //nolint:errcheck
-}
-
-// gateRootMetrics returns the middleware applied to root /metrics: bearer auth
-// (the same 401 contract as AuthMiddleware) whenever a token is configured,
-// unless RAVN_PUBLIC_METRICS explicitly opted the route in for public scraping.
-// With no token it returns next untouched — the zero-config local default keeps
-// /metrics openly scrapable, preserving existing local Prometheus setups.
-func gateRootMetrics(token string, publicMetrics bool) func(http.Handler) http.Handler {
-	if token == "" || publicMetrics {
-		return func(next http.Handler) http.Handler { return next }
-	}
-	return httpapi.BearerGate(token)
-}
-
-const (
-	defaultReadHeaderTimeout = 5 * time.Second
-	defaultReadTimeout       = 15 * time.Second
-	defaultIdleTimeout       = 60 * time.Second
-)
-
-// newHTTPServer creates an *http.Server configured with robust timeouts to prevent
-// connection exhaustion attacks (Slowloris headers/body and indefinite idle keep-alives).
-func newHTTPServer(addr string, handler http.Handler) *http.Server {
-	return newHTTPServerWithTimeouts(addr, handler, defaultReadHeaderTimeout, defaultReadTimeout, defaultIdleTimeout)
-}
-
-// newHTTPServerWithTimeouts allows constructing an *http.Server with custom timeout durations (e.g. for testing).
-func newHTTPServerWithTimeouts(addr string, handler http.Handler, readHeaderTimeout, readTimeout, idleTimeout time.Duration) *http.Server {
-	return &http.Server{
-		Addr:              addr,
-		Handler:           handler,
-		ReadHeaderTimeout: readHeaderTimeout,
-		ReadTimeout:       readTimeout,
-		IdleTimeout:       idleTimeout,
 	}
 }

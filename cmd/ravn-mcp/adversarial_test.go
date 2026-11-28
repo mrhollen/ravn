@@ -36,7 +36,7 @@ func TestAdversarial_AuthPermutations(t *testing.T) {
 	}))
 
 	t.Run("empty token never returns 401", func(t *testing.T) {
-		handler := withAuth("", mux)
+		handler := mcp.WithAuth("", mux)
 		cases := []struct {
 			name   string
 			header string
@@ -77,7 +77,7 @@ func TestAdversarial_AuthPermutations(t *testing.T) {
 	})
 
 	t.Run("configured token edge cases", func(t *testing.T) {
-		handler := withAuth(secret, mux)
+		handler := mcp.WithAuth(secret, mux)
 		cases := []struct {
 			name   string
 			path   string
@@ -120,7 +120,7 @@ func TestAdversarial_PathTraversalAndAliases(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	handler := withAuth(secret, dummyHandler)
+	handler := mcp.WithAuth(secret, dummyHandler)
 
 	// Gated routes should still be gated even with messy paths
 	gatedPaths := []string{
@@ -215,9 +215,9 @@ func TestAdversarial_TimingResistance(t *testing.T) {
 
 	// Warm up JIT/CPU caches
 	for i := 0; i < 5000; i++ {
-		validBearerToken("Bearer "+candidateA, expectedSecret)
-		validBearerToken("Bearer "+candidateB, expectedSecret)
-		validBearerToken("Bearer "+candidateC, expectedSecret)
+		mcp.ValidBearerToken("Bearer "+candidateA, expectedSecret)
+		mcp.ValidBearerToken("Bearer "+candidateB, expectedSecret)
+		mcp.ValidBearerToken("Bearer "+candidateC, expectedSecret)
 	}
 
 	const samples = 100000
@@ -226,11 +226,11 @@ func TestAdversarial_TimingResistance(t *testing.T) {
 	// Interleave measurements to smooth out CPU frequency scaling and background noise
 	for i := 0; i < samples; i++ {
 		startA := time.Now()
-		resA := validBearerToken("Bearer "+candidateA, expectedSecret)
+		resA := mcp.ValidBearerToken("Bearer "+candidateA, expectedSecret)
 		totalDurationA += time.Since(startA)
 
 		startB := time.Now()
-		resB := validBearerToken("Bearer "+candidateB, expectedSecret)
+		resB := mcp.ValidBearerToken("Bearer "+candidateB, expectedSecret)
 		totalDurationB += time.Since(startB)
 
 		if resA || resB {
@@ -283,9 +283,9 @@ func TestAdversarial_SSEQueryPropagationRoundTrip(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/sse", sse.SSEHandler())
-	mux.Handle("/message", messageHandlerWithSessionFallback(sse.MessageHandler()))
+	mux.Handle("/message", mcp.MessageHandlerWithSessionFallback(sse.MessageHandler()))
 
-	ts := httptest.NewServer(withAuth(secret, withModernMCPCompat(mux)))
+	ts := httptest.NewServer(mcp.WithAuth(secret, mcp.WithModernMCPCompat(mux)))
 	defer ts.Close()
 
 	// 1. SSE connection with query param token
@@ -378,7 +378,7 @@ func TestAdversarial_Concurrency(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	handler := withAuth(secret, mux)
+	handler := mcp.WithAuth(secret, mux)
 
 	var wg sync.WaitGroup
 	workers := 50
@@ -448,7 +448,7 @@ func TestAdversarial_HighEntropyTokens(t *testing.T) {
 			innerCalled = true
 			w.WriteHeader(http.StatusOK)
 		})
-		handler := withAuth(token, inner)
+		handler := mcp.WithAuth(token, inner)
 
 		// 1. Valid Bearer
 		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
@@ -498,10 +498,10 @@ func TestAdversarial_NoBodyBufferingOn401(t *testing.T) {
 	const secret = "safe-token-123"
 
 	// Wrap withModernMCPCompat inside withAuth as in main.go
-	inner := withModernMCPCompat(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	inner := mcp.WithModernMCPCompat(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
-	handler := withAuth(secret, inner)
+	handler := mcp.WithAuth(secret, inner)
 
 	req := httptest.NewRequest(http.MethodPost, "/mcp", erroringReader{})
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
@@ -535,7 +535,7 @@ func TestAdversarial_SpecialCharactersAndUnicodeTokens(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			})
 
-			handler := withAuth(token, inner)
+			handler := mcp.WithAuth(token, inner)
 
 			// Valid Bearer
 			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
@@ -570,7 +570,7 @@ func TestAdversarial_URLEncodedPathsAndCaseSensitivity(t *testing.T) {
 		_, _ = w.Write([]byte("mcp-handled"))
 	})
 
-	handler := withAuth(secret, mux)
+	handler := mcp.WithAuth(secret, mux)
 
 	// URL-encoded path: /%6d%63%70 -> /mcp
 	reqEncoded := httptest.NewRequest(http.MethodPost, "/%6d%63%70", nil)
@@ -606,7 +606,7 @@ func TestAdversarial_DuplicateHeadersAndParams(t *testing.T) {
 		innerCalled = true
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := withAuth(secret, inner)
+	handler := mcp.WithAuth(secret, inner)
 
 	// 1. Multiple Authorization headers: first is MALFORMED, second is valid.
 	// http.Request.Header.Get returns the FIRST header, so the malformed one
@@ -657,7 +657,7 @@ func BenchmarkTiming_MismatchAt0(b *testing.B) {
 	cand := "x123456789abcdef0123456789abcdef"
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = validBearerToken("Bearer "+cand, expected)
+		_ = mcp.ValidBearerToken("Bearer "+cand, expected)
 	}
 }
 
@@ -666,6 +666,6 @@ func BenchmarkTiming_MismatchAtEnd(b *testing.B) {
 	cand := "0123456789abcdef0123456789abcdeg"
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = validBearerToken("Bearer "+cand, expected)
+		_ = mcp.ValidBearerToken("Bearer "+cand, expected)
 	}
 }
