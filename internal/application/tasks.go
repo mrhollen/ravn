@@ -11,8 +11,8 @@ import (
 // pages of 20 by default, at most 100 rows per page. Values above the max are
 // clamped here; TaskRepository.List applies whatever limit it is given.
 const (
-	defaultListLimit = 20
-	maxListLimit     = 100
+	DefaultListLimit = 20
+	MaxListLimit     = 100
 
 	// Resume-payload tail limits (GetDetail). Comment limits follow §5's
 	// comment_limit contract (default 10, max 50); the event tail defaults to
@@ -29,7 +29,7 @@ const (
 	// no full rows materialized); only this returned advisory list is capped,
 	// and Tier 2 can add FTS-backed matching (ARCHITECTURE §3).
 	defaultDuplicateLimit = 5
-	maxDuplicateLimit     = maxListLimit
+	maxDuplicateLimit     = MaxListLimit
 )
 
 // Claim-lease TTL constants (slice 2C). DefaultClaimTTL applies when a caller

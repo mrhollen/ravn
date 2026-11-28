@@ -107,9 +107,9 @@ func (s *Comments) Add(ctx context.Context, actor domain.Actor, taskID domain.ID
 // domain.ErrNotFound.
 func (s *Comments) List(ctx context.Context, taskID domain.ID, limit, offset int) ([]domain.Comment, int64, error) {
 	if limit <= 0 {
-		limit = defaultListLimit
-	} else if limit > maxListLimit {
-		limit = maxListLimit
+		limit = DefaultListLimit
+	} else if limit > MaxListLimit {
+		limit = MaxListLimit
 	}
 	if offset < 0 {
 		offset = 0

@@ -11,9 +11,9 @@ import (
 // the number of matching tasks before Limit/Offset are applied.
 func (s *Tasks) List(ctx context.Context, f TaskFilter) ([]domain.Task, int64, error) {
 	if f.Limit <= 0 {
-		f.Limit = defaultListLimit
-	} else if f.Limit > maxListLimit {
-		f.Limit = maxListLimit
+		f.Limit = DefaultListLimit
+	} else if f.Limit > MaxListLimit {
+		f.Limit = MaxListLimit
 	}
 	if f.Offset < 0 {
 		f.Offset = 0

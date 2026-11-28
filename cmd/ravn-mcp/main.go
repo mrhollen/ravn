@@ -26,6 +26,8 @@ import (
 
 	mcpsrv "github.com/mark3labs/mcp-go/server"
 
+	"github.com/mrhollen/ravn/internal/env"
+	"github.com/mrhollen/ravn/internal/httpkit"
 	"github.com/mrhollen/ravn/internal/infrastructure/apiclient"
 	"github.com/mrhollen/ravn/internal/mcp"
 )
@@ -35,13 +37,13 @@ var version = "dev"
 
 func main() {
 	var (
-		addr         = flag.String("addr", envOr("MCP_ADDR", ":9080"), "listen address for the MCP HTTP server, e.g. :9080")
-		apiURL       = flag.String("api-url", envOr("RAVN_API_URL", "http://ravn-server:8080"), "upstream ravn-server API URL")
+		addr         = flag.String("addr", env.EnvOr("MCP_ADDR", ":9080"), "listen address for the MCP HTTP server, e.g. :9080")
+		apiURL       = flag.String("api-url", env.EnvOr("RAVN_API_URL", "http://ravn-server:8080"), "upstream ravn-server API URL")
 		token        = flag.String("token", os.Getenv("RAVN_TOKEN"), "bearer token forwarded to ravn-server; gates incoming MCP requests when set")
-		agentName    = flag.String("agent-name", envOr("RAVN_AGENT_NAME", "agent"), "default actor name stamped on tool calls when omitted")
-		transport    = flag.String("transport", envOr("RAVN_MCP_TRANSPORT", "http"), "protocol transport to serve: http (Streamable HTTP + SSE) or stdio (JSON-RPC over stdin/stdout)")
+		agentName    = flag.String("agent-name", env.EnvOr("RAVN_AGENT_NAME", "agent"), "default actor name stamped on tool calls when omitted")
+		transport    = flag.String("transport", env.EnvOr("RAVN_MCP_TRANSPORT", "http"), "protocol transport to serve: http (Streamable HTTP + SSE) or stdio (JSON-RPC over stdin/stdout)")
 		stdioFlag    = flag.Bool("stdio", false, "serve the stdio transport (shorthand for -transport=stdio)")
-		identityOpen = flag.String("identity-open", envOr("RAVN_IDENTITY_OPEN", "auto"), "identity policy: auto/true/1/yes/on (open — omitted or malformed actors fall back to RAVN_AGENT_NAME, the pre-T6 default) or strict/closed/false/0/no/off (closed — omitted actors require a per-agent Bearer credential; malformed actors error)")
+		identityOpen = flag.String("identity-open", env.EnvOr("RAVN_IDENTITY_OPEN", "auto"), "identity policy: auto/true/1/yes/on (open — omitted or malformed actors fall back to RAVN_AGENT_NAME, the pre-T6 default) or strict/closed/false/0/no/off (closed — omitted actors require a per-agent Bearer credential; malformed actors error)")
 	)
 	flag.Parse()
 
@@ -240,13 +242,6 @@ func shutdownServer(logger *slog.Logger, srv *http.Server, streamable *mcpsrv.St
 	}
 }
 
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
 // resolveIdentityOpen maps the raw -identity-open / RAVN_IDENTITY_OPEN value
 // (already env-fallback'd by the flag default) to the strict-vs-auto policy.
 // It reuses apiclient.ParseIdentityOpen — the single canonical parser shared
@@ -272,33 +267,15 @@ func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		rec := httpkit.NewResponseRecorder(w)
 		next.ServeHTTP(rec, r)
-		if r.URL.Path == "/healthz" && rec.status < http.StatusBadRequest {
+		if r.URL.Path == "/healthz" && rec.Status < http.StatusBadRequest {
 			return
 		}
 		logger.Info("http request",
 			"method", r.Method, "path", r.URL.Path,
-			"status", rec.status, "duration_ms", time.Since(start).Milliseconds())
+			"status", rec.Status, "duration_ms", time.Since(start).Milliseconds())
 	})
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (r *statusRecorder) WriteHeader(code int) {
-	r.status = code
-	r.ResponseWriter.WriteHeader(code)
-}
-
-// Flush forwards to the wrapped writer when it supports streaming, so
-// SSE handlers can assert http.Flusher on this wrapper.
-func (r *statusRecorder) Flush() {
-	if f, ok := r.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
 }
 
 // messageHandlerWithSessionFallback ensures that if a client forwards sessionId

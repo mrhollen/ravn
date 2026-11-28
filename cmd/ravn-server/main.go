@@ -28,12 +28,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/mrhollen/ravn/internal/application"
+	"github.com/mrhollen/ravn/internal/env"
 	"github.com/mrhollen/ravn/internal/infrastructure/clock"
 	"github.com/mrhollen/ravn/internal/infrastructure/idgen"
 	"github.com/mrhollen/ravn/internal/infrastructure/pubsub"
@@ -62,17 +62,17 @@ func run(args []string, errW io.Writer) int {
 	fs.SetOutput(errW)
 
 	var (
-		addr  = fs.String("addr", envOr("RAVN_ADDR", ":8080"), "listen address, e.g. :8080")
-		data  = fs.String("data", envOr("RAVN_DATA", "/data/ravn.db"), "path of the SQLite database file")
+		addr  = fs.String("addr", env.EnvOr("RAVN_ADDR", ":8080"), "listen address, e.g. :8080")
+		data  = fs.String("data", env.EnvOr("RAVN_DATA", "/data/ravn.db"), "path of the SQLite database file")
 		token = fs.String("token", os.Getenv("RAVN_TOKEN"),
 			"bearer token gating /api/v1 routes and root /metrics (opt the latter back out with RAVN_PUBLIC_METRICS=true); empty disables auth (dev default)")
-		static = fs.String("static", envOr("RAVN_STATIC_DIR", "./web/dist"),
+		static = fs.String("static", env.EnvOr("RAVN_STATIC_DIR", "./web/dist"),
 			"directory holding the built web UI (Vite dist); placeholder root is served when it has no index.html")
-		artifacts = fs.String("artifacts-dir", envOr("RAVN_ARTIFACTS_DIR", defaultArtifactsDir()),
+		artifacts = fs.String("artifacts-dir", env.EnvOr("RAVN_ARTIFACTS_DIR", defaultArtifactsDir()),
 			"directory holding stored artifact uploads")
-		logLevel = fs.String("log-level", envOr("LOG_LEVEL", envOr("RAVN_LOG_LEVEL", "info")),
+		logLevel = fs.String("log-level", env.EnvOr("LOG_LEVEL", env.EnvOr("RAVN_LOG_LEVEL", "info")),
 			"log level: debug, info, warn, error")
-		corsOrigins = fs.String("cors-origins", envOr("RAVN_CORS_ORIGINS", "*"),
+		corsOrigins = fs.String("cors-origins", env.EnvOr("RAVN_CORS_ORIGINS", "*"),
 			"comma-separated list of allowed CORS origins or '*' for any origin")
 		backup = fs.String("backup", "",
 			"one-shot mode: write a zero-downtime hot backup (VACUUM INTO) of the database to <path> — must be an absolute path inside RAVN_BACKUP_DIR (default <data dir>/backups) — print a one-line result and exit WITHOUT starting the HTTP server; mutually exclusive with -integrity-check")
@@ -99,7 +99,7 @@ func run(args []string, errW io.Writer) int {
 	slog.SetDefault(logger)
 	logger.Info("ravn-server starting",
 		"version", version, "addr", *addr, "data", *data, "token_set", *token != "",
-		"public_metrics", envBool("RAVN_PUBLIC_METRICS"), "static_dir", *static, "artifacts_dir", *artifacts, "log_level", lvl.String(), "cors_origins", *corsOrigins)
+		"public_metrics", env.EnvBool("RAVN_PUBLIC_METRICS"), "static_dir", *static, "artifacts_dir", *artifacts, "log_level", lvl.String(), "cors_origins", *corsOrigins)
 
 	// Multi-user auth config (T3): validate RAVN_AUTH + its dependencies up front so a
 	// misconfigured deployment fails fast with one clear line instead of booting into an
@@ -250,7 +250,7 @@ func newRouterWithPoolAndCORS(pool *sqlite.DBPool, staticDir, token, artifactsDi
 	// RAVN_PUBLIC_METRICS=true opts root /metrics back out of the bearer gate
 	// when a token is set (Prometheus scrapers that cannot send Authorization
 	// headers). Empty/false/unset → default: gated whenever a token is set.
-	publicMetrics := envBool("RAVN_PUBLIC_METRICS")
+	publicMetrics := env.EnvBool("RAVN_PUBLIC_METRICS")
 
 	var (
 		writerDB *sql.DB
@@ -600,26 +600,6 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	w.Write(body) //nolint:errcheck
-}
-
-// envOr returns the environment variable key if set and non-empty, else def.
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
-// envBool reports whether the environment variable key is set to a truthy
-// boolean value (strconv.ParseBool semantics: "1", "t", "true" etc., case
-// insensitive). Unset, empty, or unparseable values yield false — fail closed.
-func envBool(key string) bool {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
-		return false
-	}
-	b, err := strconv.ParseBool(v)
-	return err == nil && b
 }
 
 // gateRootMetrics returns the middleware applied to root /metrics: bearer auth

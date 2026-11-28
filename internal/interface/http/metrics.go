@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/mrhollen/ravn/internal/httpkit"
 )
 
 // trackedMethods is the fixed set of standard HTTP verbs the metrics handler
@@ -97,49 +99,15 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 		m.inFlight.Add(1)
 		defer m.inFlight.Add(-1)
 
-		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		sw := httpkit.NewResponseRecorder(w)
 		next.ServeHTTP(sw, r)
 
 		duration := time.Since(start)
 		m.totalRequests.Add(1)
-		m.recordStatus(sw.status)
+		m.recordStatus(sw.Status)
 		m.recordMethod(r.Method)
 		m.totalDurationNs.Add(uint64(duration))
 	})
-}
-
-// statusWriter intercepts WriteHeader and Write to record the response HTTP status code.
-// It implements http.Flusher and Unwrap for SSE and streaming compatibility.
-type statusWriter struct {
-	http.ResponseWriter
-	status  int
-	written bool
-}
-
-func (w *statusWriter) WriteHeader(code int) {
-	if !w.written {
-		w.status = code
-		w.written = true
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *statusWriter) Write(b []byte) (int, error) {
-	if !w.written {
-		w.written = true
-		w.status = http.StatusOK
-	}
-	return w.ResponseWriter.Write(b)
-}
-
-func (w *statusWriter) Flush() {
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-func (w *statusWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
 }
 
 // MetricsSnapshot is the structured representation of metrics at a point in time.

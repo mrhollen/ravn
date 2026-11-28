@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mrhollen/ravn/internal/env"
 )
 
 // lockedBuffer is a mutex-guarded io.Writer with a String() accessor. run()'s
@@ -453,8 +455,8 @@ func TestEnvOr(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(probe, tc.value)
-			if got := envOr(probe, "the-default"); got != tc.want {
-				t.Errorf("envOr(%q, \"the-default\") = %q, want %q", probe, got, tc.want)
+			if got := env.EnvOr(probe, "the-default"); got != tc.want {
+				t.Errorf("env.EnvOr(%q, \"the-default\") = %q, want %q", probe, got, tc.want)
 			}
 		})
 	}

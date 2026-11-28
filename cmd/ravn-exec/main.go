@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/mrhollen/ravn/internal/env"
 	"github.com/mrhollen/ravn/internal/infrastructure/apiclient"
 )
 
@@ -63,9 +64,9 @@ func parseCLIArgs(args []string, errW io.Writer) (cliResolution, int) {
 		return cliResolution{}, 2
 	}
 
-	apiURL := envOr("RAVN_API_URL", "http://ravn-server:8080") // same default as ravn-mcp
+	apiURL := env.EnvOr("RAVN_API_URL", "http://ravn-server:8080") // same default as ravn-mcp
 	token := os.Getenv("RAVN_TOKEN")
-	actor := apiclient.Actor{Type: "agent", Name: envOr("RAVN_AGENT_NAME", "agent")}
+	actor := apiclient.Actor{Type: "agent", Name: env.EnvOr("RAVN_AGENT_NAME", "agent")}
 
 	return cliResolution{
 		apiURL: apiURL,
@@ -117,12 +118,4 @@ func runForeground(command []string) func() int {
 		}
 		return 0
 	}
-}
-
-// envOr returns the first non-empty of $key / def.
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }

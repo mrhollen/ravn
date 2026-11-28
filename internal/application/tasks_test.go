@@ -505,14 +505,14 @@ func TestTasksList_CanonicalOrderAndPaginationTotal(t *testing.T) {
 	if _, _, err := svc.List(ctx, TaskFilter{Limit: 999}); err != nil {
 		t.Fatalf("List clamp hi: %v", err)
 	}
-	if uow.tasks.lastFilter.Limit != maxListLimit {
-		t.Errorf("repo saw Limit = %d for input 999, want %d", uow.tasks.lastFilter.Limit, maxListLimit)
+	if uow.tasks.lastFilter.Limit != MaxListLimit {
+		t.Errorf("repo saw Limit = %d for input 999, want %d", uow.tasks.lastFilter.Limit, MaxListLimit)
 	}
 	if _, _, err := svc.List(ctx, TaskFilter{Limit: 0}); err != nil {
 		t.Fatalf("List clamp default: %v", err)
 	}
-	if uow.tasks.lastFilter.Limit != defaultListLimit {
-		t.Errorf("repo saw Limit = %d for input 0, want default %d", uow.tasks.lastFilter.Limit, defaultListLimit)
+	if uow.tasks.lastFilter.Limit != DefaultListLimit {
+		t.Errorf("repo saw Limit = %d for input 0, want default %d", uow.tasks.lastFilter.Limit, DefaultListLimit)
 	}
 	if _, _, err := svc.List(ctx, TaskFilter{Offset: -5}); err != nil {
 		t.Fatalf("List clamp offset: %v", err)

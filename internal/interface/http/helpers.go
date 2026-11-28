@@ -207,11 +207,6 @@ func pathID(w http.ResponseWriter, r *http.Request) (domain.ID, bool) {
 //	completed_since (alias of completed_after) / completed_before  RFC3339 window
 //	limit         default 20, max 100; offset defaults to 0. limit <= 0 → 400.
 
-const (
-	defaultListLimit = 20
-	maxListLimit     = 100
-)
-
 func parseBoolFlag(q interface{ Get(key string) string }, name string) bool {
 	switch q.Get(name) {
 	case "true", "1":
@@ -333,18 +328,18 @@ func parseTaskFilter(q urlValues) (application.TaskFilter, error) {
 		return f, err
 	}
 
-	limit := defaultListLimit
+	limit := application.DefaultListLimit
 	if v := q.Get("limit"); v != "" {
 		limit, err = strconv.Atoi(v)
 		if err != nil || limit <= 0 {
 			return f, fmt.Errorf("%w: limit must be a positive integer, got %q", domain.ErrInvalid, v)
 		}
-		if limit > maxListLimit {
-			limit = maxListLimit // clamped, not rejected (use-case contract)
+		if limit > application.MaxListLimit {
+			limit = application.MaxListLimit // clamped, not rejected (use-case contract)
 		}
 		f.Limit = limit
 	} else {
-		f.Limit = defaultListLimit
+		f.Limit = application.DefaultListLimit
 	}
 
 	offset := 0
@@ -385,14 +380,14 @@ func parseTimeParam(v, name string) (*time.Time, error) {
 // response envelope like list_tasks does. Malformed input → domain.ErrInvalid
 // (→ 400).
 func parsePageParams(q urlValues) (limit, offset int, err error) {
-	limit = defaultListLimit
+	limit = application.DefaultListLimit
 	if v := q.Get("limit"); v != "" {
 		limit, err = strconv.Atoi(v)
 		if err != nil || limit <= 0 {
 			return 0, 0, fmt.Errorf("%w: limit must be a positive integer, got %q", domain.ErrInvalid, v)
 		}
-		if limit > maxListLimit {
-			limit = maxListLimit // clamped, not rejected (use-case contract)
+		if limit > application.MaxListLimit {
+			limit = application.MaxListLimit // clamped, not rejected (use-case contract)
 		}
 	}
 	offset = 0

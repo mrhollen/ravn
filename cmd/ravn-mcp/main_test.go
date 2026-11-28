@@ -15,15 +15,17 @@ import (
 
 	mcpsrv "github.com/mark3labs/mcp-go/server"
 
+	"github.com/mrhollen/ravn/internal/env"
+	"github.com/mrhollen/ravn/internal/httpkit"
 	"github.com/mrhollen/ravn/internal/infrastructure/apiclient"
 	"github.com/mrhollen/ravn/internal/mcp"
 )
 
 func TestStatusRecorder_Flush(t *testing.T) {
 	rec := httptest.NewRecorder()
-	sr := &statusRecorder{ResponseWriter: rec, status: http.StatusOK}
+	sr := httpkit.NewResponseRecorder(rec)
 	if _, ok := any(sr).(http.Flusher); !ok {
-		t.Fatal("expected statusRecorder to implement http.Flusher")
+		t.Fatal("expected httpkit.ResponseRecorder to implement http.Flusher")
 	}
 	sr.Flush()
 	if !rec.Flushed {
@@ -684,15 +686,15 @@ func TestWithModernMCPCompat_PayloadLimits(t *testing.T) {
 }
 
 func TestUpstreamAndAgentDefaults(t *testing.T) {
-	if got := envOr("RAVN_API_URL", "http://ravn-server:8080"); got != "http://ravn-server:8080" {
+	if got := env.EnvOr("RAVN_API_URL", "http://ravn-server:8080"); got != "http://ravn-server:8080" {
 		t.Fatalf("expected default RAVN_API_URL %q, got %q", "http://ravn-server:8080", got)
 	}
-	if got := envOr("RAVN_AGENT_NAME", "agent"); got != "agent" {
+	if got := env.EnvOr("RAVN_AGENT_NAME", "agent"); got != "agent" {
 		t.Fatalf("expected default RAVN_AGENT_NAME %q, got %q", "agent", got)
 	}
 
 	t.Setenv("RAVN_API_URL", "http://custom-ravn-server:8080")
-	if got := envOr("RAVN_API_URL", "http://ravn-server:8080"); got != "http://custom-ravn-server:8080" {
+	if got := env.EnvOr("RAVN_API_URL", "http://ravn-server:8080"); got != "http://custom-ravn-server:8080" {
 		t.Fatalf("expected overridden RAVN_API_URL %q, got %q", "http://custom-ravn-server:8080", got)
 	}
 }
