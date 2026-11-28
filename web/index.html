@@ -4205,6 +4205,13 @@ DOM-placed after the collapsible strip: on md+ it renders flush
                         <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-600 dark:text-zinc-400">
                           <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
                                 :class="artifactKindClass(a.kind)" x-text="a.kind"></span>
+                          <!-- The three artifact-row branches below (stored non-image / web href / raw path)
+                               intentionally repeat IDENTICAL copy-artifact-btn markup (same data-testid, @click,
+                               :title/:aria-label pattern, classes and SVG; only the raw-path branch's label reads
+                               "Copy path" instead of "Copy link"). Shared-snippet dedup was REJECTED: plain Alpine has no
+                               flat-namespace-safe partial mechanism — a root helper + x-html would be runtime string
+                               injection (no build step for HTML partials, different DOM construction), and nested Alpine
+                               subcomponents are banned by docs/FRONTEND_ARCHITECTURE.md §3. MUST be edited together. -->
                           <!-- Non-image stored file: new tab link -->
                           <template x-if="isStoredNonImage(a)">
                             <div class="inline-flex items-center gap-1.5">
