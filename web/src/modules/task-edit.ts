@@ -29,10 +29,11 @@
 // the typed accessors on TaskEditDeps. This module keeps NO closure-internal
 // state; there is no dialog focus session to own.
 
-import { ApiError, api, errMsg } from "../api";
+import { api, errMsg } from "../api";
 import { descriptionDraftKey } from "../drafts";
+import { handleVersionConflict } from "./version-guard";
 import { dateInputToIso, dueCalendarDate, safeStorage } from "../util";
-import type { ActorInput, TaskDetail, UpdateTaskReq } from "../types";
+import type { ActorInput, TaskDetail, TaskSummary, UpdateTaskReq } from "../types";
 
 // ----------------------------------------------------------------------- types
 /** The six task-edit form fields (the template x-models the editable ones). */
@@ -218,20 +219,25 @@ export function createTaskEditModule(deps: TaskEditDeps) {
       safeStorage.removeItem(descKey);
       await Promise.all([deps.refreshDetail(true), deps.loadBoard(true)]);
     } catch (e) {
-      if (ApiError.isVersionConflict(e)) {
-        try {
-          const fresh = await api.getTask(t.id, { commentLimit: 50 });
-          deps.applyDetail(fresh);
+      const r = await handleVersionConflict(
+        {
+          fetchFresh: () => api.getTask(t.id, { commentLimit: 50 }),
+          onFresh: (fresh) => deps.applyDetail(fresh),
           // Re-apply once using fresh version while preserving user's editDraft
-          const retryReq: UpdateTaskReq = {
+          rebuild: (fresh) => ({
             ...req,
             version: fresh.version,
             assignee: assigneeName
               ? { name: assigneeName, type: deps.editDraft().assigneeType || "human" }
               : undefined,
             clear_assignee: !assigneeName && !!fresh.assignee,
-          };
-          await api.updateTask(t.id, retryReq);
+          }),
+          save: (retryReq) => api.updateTask(t.id, retryReq),
+        },
+        e,
+      );
+      if (r.outcome === "retried-once") {
+        try {
           deps.setEditingTask(false);
           // 409-retry also landed the save → clear the draft exactly once.
           safeStorage.removeItem(descKey);
@@ -239,16 +245,19 @@ export function createTaskEditModule(deps: TaskEditDeps) {
           deps.toast("Changed elsewhere — retried with the fresh version.", "info");
         } catch (e2) {
           await deps.refreshDetail(true).catch(() => undefined);
-          // Stay in edit mode with editDraft preserved across conflict
-          if (ApiError.isVersionConflict(e2)) {
-            deps.toast("Changed elsewhere — refreshed (your edit was not applied).", "info");
-          } else {
-            deps.toast(errMsg(e2), "error");
-          }
+          deps.toast(errMsg(e2), "error");
         }
-      } else {
-        deps.toast(errMsg(e), "error");
+      } else if (r.outcome === "still-conflicting") {
+        // Stay in edit mode with editDraft preserved across conflict.
+        await deps.refreshDetail(true).catch(() => undefined);
+        deps.toast("Changed elsewhere — refreshed (your edit was not applied).", "info");
+      } else if (r.outcome === "failed") {
+        // a non-version error (phase "input") owes no refresh; any failure that
+        // broke INSIDE the rebase does (original parity).
+        if (r.phase !== "input") await deps.refreshDetail(true).catch(() => undefined);
+        deps.toast(errMsg(r.error), "error");
       }
+      // "saved" is unreachable here: no alreadyApplied callback is given.
     } finally {
       deps.setSavingEdit(false);
     }
@@ -282,40 +291,43 @@ export function createTaskEditModule(deps: TaskEditDeps) {
       version: d.version,
       priority,
     };
-    try {
-      const updated = await api.updateTask(d.id, req);
+    // In-place patch of the open task's row fields (same object reference),
+    // shared by the first-attempt success and the 409-retry success.
+    const syncRow = (updated: TaskSummary): void => {
       const cur = deps.detail();
       if (cur && cur.id === d.id) {
         cur.priority = updated.priority;
         cur.version = updated.version;
         cur.updated_at = updated.updated_at;
       }
+    };
+    try {
+      const updated = await api.updateTask(d.id, req);
+      syncRow(updated);
       await Promise.all([deps.refreshDetail(true), deps.loadBoard(true)]);
       deps.toast(`Priority set to P${priority}`);
     } catch (e) {
-      if (ApiError.isVersionConflict(e)) {
+      const r = await handleVersionConflict(
+        {
+          fetchFresh: () => api.getTask(d.id),
+          onFresh: (fresh) => deps.applyDetail(fresh),
+          rebuild: (fresh) => ({ actor: deps.actor(), version: fresh.version, priority }),
+          save: (retryReq) => api.updateTask(d.id, retryReq),
+        },
+        e,
+      );
+      if (r.outcome === "retried-once") {
         try {
-          const fresh = await api.getTask(d.id);
-          deps.applyDetail(fresh);
-          const retryReq: UpdateTaskReq = {
-            actor: deps.actor(),
-            version: fresh.version,
-            priority,
-          };
-          const updated = await api.updateTask(d.id, retryReq);
-          const cur = deps.detail();
-          if (cur && cur.id === d.id) {
-            cur.priority = updated.priority;
-            cur.version = updated.version;
-            cur.updated_at = updated.updated_at;
-          }
+          syncRow(r.saved);
           await Promise.all([deps.refreshDetail(true), deps.loadBoard(true)]);
           deps.toast(`Priority set to P${priority}`);
         } catch (e2) {
           deps.toast(errMsg(e2), "error");
         }
-      } else {
-        deps.toast(errMsg(e), "error");
+      } else if (r.outcome === "still-conflicting" || r.outcome === "failed") {
+        // retry ALSO conflicted / the rebase broke / not a version conflict —
+        // one error toast either way, nothing refreshed here.
+        deps.toast(errMsg(r.error), "error");
       }
     } finally {
       deps.setPriorityBusy(false);
@@ -349,8 +361,9 @@ export function createTaskEditModule(deps: TaskEditDeps) {
     } else {
       req.clear_due = true;
     }
-    try {
-      const updated = await api.updateTask(d.id, req);
+    // Row-field sync (due value + the popover input), shared by the first-
+    // attempt success and the 409-retry success.
+    const syncRow = (updated: TaskSummary): void => {
       const cur = deps.detail();
       if (cur && cur.id === d.id) {
         cur.due_at = updated.due_at;
@@ -358,34 +371,38 @@ export function createTaskEditModule(deps: TaskEditDeps) {
         cur.updated_at = updated.updated_at;
         deps.setDueInputVal(updated.due_at ? dueCalendarDate(updated.due_at) : "");
       }
+    };
+    try {
+      const updated = await api.updateTask(d.id, req);
+      syncRow(updated);
       await Promise.all([deps.refreshDetail(true), deps.loadBoard(true)]);
       deps.toast(dueIso ? "Due date updated" : "Due date cleared");
     } catch (e) {
-      if (ApiError.isVersionConflict(e)) {
-        try {
-          const fresh = await api.getTask(d.id);
-          deps.applyDetail(fresh);
-          const retryReq: UpdateTaskReq = {
+      const r = await handleVersionConflict(
+        {
+          fetchFresh: () => api.getTask(d.id),
+          onFresh: (fresh) => deps.applyDetail(fresh),
+          // The retry carries the SAME set-or-clear intent as the first attempt.
+          rebuild: (fresh) => ({
             actor: deps.actor(),
             version: fresh.version,
             due_at: dueIso || undefined,
             clear_due: !dueIso,
-          };
-          const updated = await api.updateTask(d.id, retryReq);
-          const cur = deps.detail();
-          if (cur && cur.id === d.id) {
-            cur.due_at = updated.due_at;
-            cur.version = updated.version;
-            cur.updated_at = updated.updated_at;
-            deps.setDueInputVal(updated.due_at ? dueCalendarDate(updated.due_at) : "");
-          }
+          }),
+          save: (retryReq) => api.updateTask(d.id, retryReq),
+        },
+        e,
+      );
+      if (r.outcome === "retried-once") {
+        try {
+          syncRow(r.saved);
           await Promise.all([deps.refreshDetail(true), deps.loadBoard(true)]);
           deps.toast(dueIso ? "Due date updated" : "Due date cleared");
         } catch (e2) {
           deps.toast(errMsg(e2), "error");
         }
-      } else {
-        deps.toast(errMsg(e), "error");
+      } else if (r.outcome === "still-conflicting" || r.outcome === "failed") {
+        deps.toast(errMsg(r.error), "error");
       }
     } finally {
       deps.setDueBusy(false);
@@ -421,8 +438,9 @@ export function createTaskEditModule(deps: TaskEditDeps) {
     } else {
       req.clear_assignee = true;
     }
-    try {
-      const updated = await api.updateTask(d.id, req);
+    // Row-field + popover-input sync, shared by the first-attempt success and
+    // the 409-retry success.
+    const syncRow = (updated: TaskSummary): void => {
       const cur = deps.detail();
       if (cur && cur.id === d.id) {
         cur.assignee = updated.assignee;
@@ -431,35 +449,38 @@ export function createTaskEditModule(deps: TaskEditDeps) {
         deps.setAssigneeInputName(updated.assignee?.name ?? "");
         deps.setAssigneeInputType((updated.assignee?.type as "human" | "agent") || "human");
       }
+    };
+    try {
+      const updated = await api.updateTask(d.id, req);
+      syncRow(updated);
       await Promise.all([deps.refreshDetail(true), deps.loadBoard(true)]);
       deps.toast(trimmed ? `Assigned to ${trimmed}` : "Assignee cleared");
     } catch (e) {
-      if (ApiError.isVersionConflict(e)) {
-        try {
-          const fresh = await api.getTask(d.id);
-          deps.applyDetail(fresh);
-          const retryReq: UpdateTaskReq = {
+      const r = await handleVersionConflict(
+        {
+          fetchFresh: () => api.getTask(d.id),
+          onFresh: (fresh) => deps.applyDetail(fresh),
+          // The retry carries the SAME set-or-clear intent as the first attempt.
+          rebuild: (fresh) => ({
             actor: deps.actor(),
             version: fresh.version,
             assignee: trimmed ? { name: trimmed, type } : undefined,
             clear_assignee: !trimmed,
-          };
-          const updated = await api.updateTask(d.id, retryReq);
-          const cur = deps.detail();
-          if (cur && cur.id === d.id) {
-            cur.assignee = updated.assignee;
-            cur.version = updated.version;
-            cur.updated_at = updated.updated_at;
-            deps.setAssigneeInputName(updated.assignee?.name ?? "");
-            deps.setAssigneeInputType((updated.assignee?.type as "human" | "agent") || "human");
-          }
+          }),
+          save: (retryReq) => api.updateTask(d.id, retryReq),
+        },
+        e,
+      );
+      if (r.outcome === "retried-once") {
+        try {
+          syncRow(r.saved);
           await Promise.all([deps.refreshDetail(true), deps.loadBoard(true)]);
           deps.toast(trimmed ? `Assigned to ${trimmed}` : "Assignee cleared");
         } catch (e2) {
           deps.toast(errMsg(e2), "error");
         }
-      } else {
-        deps.toast(errMsg(e), "error");
+      } else if (r.outcome === "still-conflicting" || r.outcome === "failed") {
+        deps.toast(errMsg(r.error), "error");
       }
     } finally {
       deps.setAssigneeBusy(false);

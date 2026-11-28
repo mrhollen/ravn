@@ -31,6 +31,7 @@ import { canApplyDetail } from "../refresh";
 import { copyTextToClipboard, safeStorage } from "../util";
 import { LS_PROJECT } from "./projects";
 import type { RelationForm } from "./relations";
+import { handleVersionConflict } from "./version-guard";
 import type {
   ActorInput,
   BlockerRef,
@@ -748,13 +749,17 @@ export function createDetailModule(deps: DetailDeps) {
       deps.setNotesDirty(false);
       await Promise.all([refreshDetail(true), deps.loadBoard(true)]);
     } catch (e) {
-      if (ApiError.isVersionConflict(e)) {
+      // Classify-only: PUT /notes carries no version, so there is nothing to
+      // rebase — a conflict just refreshes and asks the user to review.
+      const r = await handleVersionConflict({ retryOnce: false }, e);
+      if (r.outcome === "still-conflicting") {
         // notesDraft survives the refresh because notesDirty is still true
         await refreshDetail(true).catch(() => undefined);
         deps.toast("Notes changed elsewhere — refreshed. Review before re-saving.", "info");
-      } else {
-        deps.toast(errMsg(e), "error");
+      } else if (r.outcome === "failed") {
+        deps.toast(errMsg(r.error), "error");
       }
+      // saved / retried-once are impossible with retryOnce:false.
     } finally {
       deps.setSavingNotes(false);
     }

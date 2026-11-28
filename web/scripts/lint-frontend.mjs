@@ -217,8 +217,8 @@ export function walkTsFiles(dir) {
  *  elsewhere always fail. */
 export const KNOWN_TESTID_DEVIATIONS = [
   { file: "modules/bootstrap.ts", line: 226, why: "boot-retry-btn focus selector after boot failure — module owns retryBoot; should be an injected seam" },
-  { file: "modules/detail.ts", line: 227, why: "detail-close-btn as openDialog() initialSelector — dialog focus hook; should ride a DetailDeps seam" },
-  { file: "modules/detail.ts", line: 239, why: "detail-retry-btn querySelector after load failure — same; seam pending" },
+  { file: "modules/detail.ts", line: 228, why: "detail-close-btn as openDialog() initialSelector — dialog focus hook; should ride a DetailDeps seam" },
+  { file: "modules/detail.ts", line: 240, why: "detail-retry-btn querySelector after load failure — same; seam pending" },
 ];
 
 /** Known x-* directive literals in modules/ (rule A2) — same allowlist rules
@@ -226,7 +226,7 @@ export const KNOWN_TESTID_DEVIATIONS = [
  *  selectors that target an element BY its Alpine attribute; each should move
  *  to an injected seam. NEW x-* literals anywhere else always fail. */
 export const KNOWN_XLIT_DEVIATIONS = [
-  { file: "modules/new-task.ts", line: 93, why: "input[x-model=\"newTask.title\"] — CSS attribute-selector focus target for the first form field; should ride an injected seam like the testid selectors" },
+  { file: "modules/new-task.ts", line: 94, why: "input[x-model=\"newTask.title\"] — CSS attribute-selector focus target for the first form field; should ride an injected seam like the testid selectors" },
 ];
 
 /** Stale check for a known-deviation list: entries whose file exists in the

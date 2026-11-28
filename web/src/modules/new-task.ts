@@ -20,8 +20,9 @@
 // session is INTERNAL — never rendered, never part of the flat namespace — and
 // is owned in this module's closure.
 
-import { ApiError, api, errMsg } from "../api";
+import { api, errMsg } from "../api";
 import { dateInputToIso, splitLines } from "../util";
+import { handleVersionConflict } from "./version-guard";
 import type { DialogFocus } from "../focus";
 import type { ActorInput, Status, TaskDetail, TaskSummary } from "../types";
 
@@ -179,8 +180,14 @@ export function createNewTaskModule(deps: NewTaskDeps) {
             status: deps.newTaskTarget(),
           });
         } catch (e2) {
-          if (!ApiError.isVersionConflict(e2)) throw e2;
-          deps.toast("New task changed elsewhere before the move — check its column.", "info");
+          // Classify-only: a race on the fresh row is advisory (the next poll
+          // settles the truth); anything else falls to the outer catch.
+          const r = await handleVersionConflict({ retryOnce: false }, e2);
+          if (r.outcome === "still-conflicting") {
+            deps.toast("New task changed elsewhere before the move — check its column.", "info");
+          } else if (r.outcome === "failed") {
+            throw r.error;
+          }
         }
       }
       if (parentId) {

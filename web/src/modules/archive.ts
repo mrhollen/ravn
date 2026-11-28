@@ -16,8 +16,9 @@
  // flat namespace. The per-task in-flight lock (busyTaskIds) is SHARED with the
  // move flow: same Set object, mutated in place through the state-IN getter.
 
-import { ApiError, api, errMsg } from "../api";
+import { api, errMsg } from "../api";
 import { beginMove, endMove } from "../moves";
+import { handleVersionConflict } from "./version-guard";
 import { createSequenceGuard } from "../refresh";
 import { STATUSES } from "../types";
 import type { ActorInput, Board, Status, TaskDetail, TaskSummary } from "../types";
@@ -228,35 +229,43 @@ export function createArchiveModule(deps: ArchiveDeps) {
         deps.toast("Task restored from archive");
       }
     } catch (e) {
-      if (ApiError.isVersionConflict(e)) {
-        // Concurrent edit elsewhere — re-read the fresh row and retry ONCE.
-        try {
-          const fresh = await api.getTask(taskId, { commentLimit: 1 });
-          if (detailOpen && deps.detail()) deps.applyDetail(fresh);
-          if (fresh.archived !== archived) {
-            await patch(fresh.version);
-          }
-          await resync();
-          deps.toast("Changed elsewhere — retried with the fresh version.", "info");
-        } catch (e2) {
-          rollbackSnap();
-          await Promise.all([
-            detailOpen ? deps.refreshDetail(true).catch(() => undefined) : Promise.resolve(),
-            deps.loadBoard(true).catch(() => undefined),
-          ]);
-          if (ApiError.isVersionConflict(e2)) {
-            deps.toast("Changed elsewhere — refreshed (your change was not applied).", "info");
-          } else {
-            deps.toast(errMsg(e2), "error");
-          }
-        }
-      } else {
-        rollbackSnap();
+      // The swallowed-fan-out pair used on every failure branch below.
+      const settle = async (): Promise<void> => {
         await Promise.all([
           detailOpen ? deps.refreshDetail(true).catch(() => undefined) : Promise.resolve(),
           deps.loadBoard(true).catch(() => undefined),
         ]);
-        deps.toast(errMsg(e), "error");
+      };
+      const r = await handleVersionConflict(
+        {
+          fetchFresh: () => api.getTask(taskId, { commentLimit: 1 }),
+          onFresh: (fresh) => {
+            if (detailOpen && deps.detail()) deps.applyDetail(fresh);
+          },
+          alreadyApplied: (fresh) => fresh.archived === archived,
+          rebuild: (fresh) => ({ actor: deps.actor(), version: fresh.version, archived }),
+          save: (retryReq) => patch(retryReq.version),
+        },
+        e,
+      );
+      if (r.outcome === "retried-once" || r.outcome === "saved") {
+        try {
+          await resync();
+          deps.toast("Changed elsewhere — retried with the fresh version.", "info");
+        } catch (e2) {
+          rollbackSnap();
+          await settle();
+          deps.toast(errMsg(e2), "error");
+        }
+      } else if (r.outcome === "still-conflicting") {
+        // Concurrent edit elsewhere that will not settle after one retry.
+        rollbackSnap();
+        await settle();
+        deps.toast("Changed elsewhere — refreshed (your change was not applied).", "info");
+      } else {
+        rollbackSnap();
+        await settle();
+        deps.toast(errMsg(r.error), "error");
       }
     } finally {
       endMove(deps.busyTaskIds(), taskId);
@@ -314,18 +323,18 @@ export function createArchiveModule(deps: ArchiveDeps) {
           ok++;
           removeLocal();
         } catch (e) {
-          if (ApiError.isVersionConflict(e)) {
-            // Stale version: re-read board state for THIS task and retry once.
-            try {
-              const fresh = await api.getTask(t.id, { commentLimit: 1 });
-              if (!fresh.archived) {
-                await api.updateTask(t.id, { actor: deps.actor(), version: fresh.version, archived: true });
-              }
-              ok++;
-              removeLocal();
-            } catch {
-              failed++;
-            }
+          const r = await handleVersionConflict(
+            {
+              fetchFresh: () => api.getTask(t.id, { commentLimit: 1 }),
+              alreadyApplied: (fresh) => fresh.archived === true,
+              rebuild: (fresh) => ({ actor: deps.actor(), version: fresh.version, archived: true }),
+              save: (retryReq) => api.updateTask(t.id, retryReq),
+            },
+            e,
+          );
+          if (r.outcome === "retried-once" || r.outcome === "saved") {
+            ok++;
+            removeLocal();
           } else {
             failed++;
           }

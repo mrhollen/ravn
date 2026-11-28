@@ -14,7 +14,7 @@
 // in-flight lock (busyTaskIds) is SHARED with the archive flow: same Set
 // object, mutated in place through the state-IN getter.
 
-import { ApiError, api, errMsg } from "../api";
+import { api, errMsg } from "../api";
 import {
   beginMove,
   canMove,
@@ -31,6 +31,7 @@ import {
   swipeTargetStatus,
   withTimeout,
 } from "../moves";
+import { handleVersionConflict } from "./version-guard";
 import { STATUSES } from "../types";
 import type { ActorInput, Board, Status, TaskDetail, TaskSummary } from "../types";
 
@@ -378,17 +379,32 @@ export function createDragModule(deps: DragDeps) {
         deps.loadBoard(true),
       ]);
     } catch (e) {
-      if (ApiError.isVersionConflict(e)) {
+      // Swallowed-fan-out pair used on every failure branch below; the first
+      // (input-phase) failure refreshes the detail drawer only when one is open.
+      const settle = async (refreshDetail: boolean): Promise<void> => {
+        await Promise.all([
+          refreshDetail && deps.detail() && deps.detail()!.id === taskId
+            ? deps.refreshDetail(true).catch(() => undefined)
+            : Promise.resolve(),
+          deps.loadBoard(true).catch(() => undefined),
+        ]);
+      };
+      const r = await handleVersionConflict(
+        {
+          fetchFresh: () => api.getTask(taskId, { commentLimit: 50 }),
+          onFresh: (fresh) => {
+            if (deps.detail() && deps.detail()!.id === taskId) deps.applyDetail(fresh);
+          },
+          alreadyApplied: (fresh) => fresh.status === targetStatus,
+          // Retry under the same timeout guard — a stall here must release the
+          // per-task lock too (handled by the failure branches + finally).
+          rebuild: (fresh) => ({ actor: deps.actor(), version: fresh.version, status: targetStatus }),
+          save: (retryReq) => patch(retryReq.version),
+        },
+        e,
+      );
+      if (r.outcome === "retried-once" || r.outcome === "saved") {
         try {
-          const fresh = await api.getTask(taskId, { commentLimit: 50 });
-          if (deps.detail() && deps.detail()!.id === taskId) {
-            deps.applyDetail(fresh);
-          }
-          if (fresh.status !== targetStatus) {
-            // Retry under the same timeout guard — a stall here must release
-            // the per-task lock too (handled by the e2 branch + finally).
-            await patch(fresh.version);
-          }
           await Promise.all([
             deps.detail() && deps.detail()!.id === taskId ? deps.refreshDetail(true) : Promise.resolve(),
             deps.loadBoard(true),
@@ -396,30 +412,41 @@ export function createDragModule(deps: DragDeps) {
           deps.toast("Changed elsewhere — retried with the fresh version.", "info");
         } catch (e2) {
           rollback();
-          await Promise.all([
-            deps.detail() && deps.detail()!.id === taskId ? deps.refreshDetail(true).catch(() => undefined) : Promise.resolve(),
-            deps.loadBoard(true).catch(() => undefined),
-          ]);
-          if (ApiError.isVersionConflict(e2)) {
-            deps.toast("Changed elsewhere — refreshed (your move was not applied).", "info");
-          } else if (e2 instanceof MoveTimedOutError) {
-            // Server answered the first PATCH with a conflict but never
-            // completed the retry — state may be half-applied, so say "may".
+          await settle(true);
+          if (e2 instanceof MoveTimedOutError) {
+            // The retry PATCH landed but a follow-up stalled — state may be
+            // half-applied, so say "may".
             deps.toast("Move timed out — your change may not have saved. Please try again.", "error");
           } else {
             deps.toast(friendlyTransitionError(e2) ?? errMsg(e2), "error");
           }
         }
-      } else if (e instanceof MoveTimedOutError) {
+      } else if (r.outcome === "still-conflicting") {
         rollback();
-        await deps.loadBoard(true).catch(() => undefined);
-        deps.toast("Move timed out — your change was not saved. Please try again.", "error");
+        await settle(true);
+        deps.toast("Changed elsewhere — refreshed (your move was not applied).", "info");
+      } else if (r.phase === "input") {
+        // First PATCH failed outright (no version conflict at all): roll back,
+        // reload the board (NO detail refresh on this path), toast.
+        rollback();
+        await settle(false);
+        if (e instanceof MoveTimedOutError) {
+          deps.toast("Move timed out — your change was not saved. Please try again.", "error");
+        } else {
+          // Server-side rejections (e.g. another agent moved the card mid-drag)
+          // surface with friendly wording for known error shapes, raw text otherwise.
+          deps.toast(friendlyTransitionError(e) ?? errMsg(e), "error");
+        }
       } else {
+        // The rebase or the retry itself broke (re-read failed / retry 409'd
+        // non-conflict / retry stalled): state may be half-applied, so say "may".
         rollback();
-        await deps.loadBoard(true).catch(() => undefined);
-        // Server-side rejections (e.g. another agent moved the card mid-drag)
-        // surface with friendly wording for known error shapes, raw text otherwise.
-        deps.toast(friendlyTransitionError(e) ?? errMsg(e), "error");
+        await settle(true);
+        if (r.error instanceof MoveTimedOutError) {
+          deps.toast("Move timed out — your change may not have saved. Please try again.", "error");
+        } else {
+          deps.toast(friendlyTransitionError(r.error) ?? errMsg(r.error), "error");
+        }
       }
     } finally {
       endMove(deps.busyTaskIds(), taskId);

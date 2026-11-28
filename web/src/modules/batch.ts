@@ -21,8 +21,9 @@
 // WITHOUT clearing the selection — a deliberately different behavior from
 // `clearSelection`.
 
-import { ApiError, api } from "../api";
+import { api } from "../api";
 import type { ColumnView } from "../columns";
+import { handleVersionConflict } from "./version-guard";
 import { STATUSES, STATUS_LABEL } from "../types";
 import type { ActorInput, Board, Status, TaskSummary, UpdateTaskReq } from "../types";
 
@@ -223,22 +224,24 @@ export function createBatchModule(deps: BatchDeps) {
           if (row && localApply) localApply(id, row, result);
           ok++;
         } catch (e) {
-          if (!ApiError.isVersionConflict(e)) throw e;
-          // Stale version: re-read THIS task and retry once (AC3).
-          const fresh = await api.getTask(id, { commentLimit: 1 });
-          if (alreadyApplied && alreadyApplied(fresh)) {
-            // Someone else already made this exact change — treat as success.
-            if (row && localApply) localApply(id, row, row);
+          const r = await handleVersionConflict(
+            {
+              fetchFresh: () => api.getTask(id, { commentLimit: 1 }),
+              // Someone else already made this exact change — treat as success.
+              alreadyApplied,
+              rebuild: (fresh) => ({ actor: deps.actor(), version: fresh.version, ...patchFor(row) }),
+              save: (retryReq) => api.updateTask(id, retryReq),
+            },
+            e,
+          );
+          if (r.outcome === "retried-once" || r.outcome === "saved") {
+            // Already-applied skips re-patch, so their "response" is the row
+            // itself; a landed retry carries the server's.
+            if (row && localApply) localApply(id, row, r.outcome === "saved" ? row : r.saved);
             ok++;
-            continue;
+          } else {
+            throw r.error; // outer catch keeps the id selected as failed
           }
-          const result = await api.updateTask(id, {
-            actor: deps.actor(),
-            version: fresh.version,
-            ...patchFor(row),
-          });
-          if (row && localApply) localApply(id, row, result);
-          ok++;
         }
       } catch {
         failed.push(id);

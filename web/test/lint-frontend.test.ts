@@ -190,17 +190,17 @@ test("RuleA: a stale KNOWN_XLIT_DEVIATIONS entry fails", () => {
 });
 
 test("RuleA: a stale KNOWN_TESTID_DEVIATIONS entry fails while a live one does not", () => {
-  // detail.ts:227 still carries its allowlisted selector; :239 no longer does.
+  // detail.ts:228 still carries its allowlisted selector; :240 no longer does.
   const detail = Array.from(
     { length: 240 },
-    (_, i) => (i + 1 === 227 ? "const sel = '[data-testid=\"detail-close-btn\"]';" : `// pad ${i + 1}`),
+    (_, i) => (i + 1 === 228 ? "const sel = '[data-testid=\"detail-close-btn\"]';" : `// pad ${i + 1}`),
   ).join("\n") + "\n";
   const tmp = fixtureTree({ "modules/detail.ts": detail });
   try {
     const v = checkModuleArch(tmp);
     assert.equal(v.length, 1, JSON.stringify(v));
     assert.equal(v[0].rule, "A3");
-    assert.deepEqual([v[0].file, v[0].line], ["modules/detail.ts", 239]);
+    assert.deepEqual([v[0].file, v[0].line], ["modules/detail.ts", 240]);
     assert.ok(v[0].detail.includes("STALE"), v[0].detail);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
