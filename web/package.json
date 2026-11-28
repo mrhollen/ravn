@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test:unit": "node --experimental-strip-types --import ./test/register-ts.mjs --test test/*.test.ts",
+    "lint:frontend": "node --experimental-strip-types --import ./test/register-ts.mjs scripts/lint-frontend.mjs",
+    "test:unit": "npm run lint:frontend && node --experimental-strip-types --import ./test/register-ts.mjs --test test/*.test.ts",
     "test:unit:coverage": "node --experimental-strip-types --import ./test/register-ts.mjs --test --experimental-test-coverage test/*.test.ts",
     "test:e2e": "playwright test"
   },

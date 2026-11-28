@@ -176,6 +176,17 @@ jobs:
             exit 1
           fi
 
+      - name: Check frontend architecture (lint:frontend)
+        run: |
+          # The frontend mirror of the Go depguard step above: stdlib-only Node
+          # lint over web/src (no new deps, no npm install needed) enforcing the
+          # module/architecture rules in docs/FRONTEND_ARCHITECTURE.md §1–§4, §7
+          # — module boundaries, shrinking any-escape allowlist, and the
+          # index.html ↔ ravnApp() flat-namespace check (docs/TESTING.md §3).
+          # Kept in sync with the forgejo copy so the two pipelines do not drift.
+          cd web
+          npm run lint:frontend
+
       - name: Run web unit tests (with coverage)
         run: |
           cd web

@@ -19,7 +19,7 @@ Improvements are tracked as tasks on the Ravn board (see
 | Suite | What it covers | Runner | Size (2026-10-31, post-epic) | Wall time (local, 12-core) | Coverage |
 |---|---|---|---|---|---|
 | Go unit + integration (`internal/`, `cmd/`) | domain rules, application use-cases, SQLite repos, HTTP handlers, MCP tools | `go test` (+ `-race` in CI) | 137 files, **50,546** LOC (re-measured post-multiuser epic, 2026-11-09; was 91 / 38,080 on 2026-10-31) | **~5.8s** total (no race); `-race` **24.0s**; slowest package `internal/interface/http` ~3.4s wall no-race (re-measured 2026-11-17, main `1901f53`) | **84.7%** statements total (re-measured 2026-11-17) |
-| Web unit (`web/test/`) | pure logic of `web/src/*.ts` (theme, sort, routes, filters, columns, keyboard, ac-math, dates, markdown, drafts, API client, board state/scope, identity, members, moves, refresh, realtime + the Phase 2–5 module set: acs, archive, artifacts, auth, batch, board-view, bootstrap, claims, comments, dashboard, detail, drag, menus, new-task, opencode, project-settings, projects, relations, sse, task-edit) + the file-size guardrail (§3) | `node:test` on Node's native TS type stripping (`--experimental-strip-types` + `web/test/register-ts.mjs`; `npm run test:unit`; coverage: `npm run test:unit:coverage`) | **47** test files (46 per-module + the file-size guardrail) + shared `test-helpers.ts`/`board-harness.ts`, ~**19.9k** LOC total for `web/test/*.ts`, **947** tests (re-measured 2026-11-17, post Phases 2–5) | **~8.2s** wall (suite duration 8.06s; re-measured 2026-11-17 — was ~31s pre-P5 F5, when a leaked 30s SSE disconnect timer floored the run) | **95.80%** lines / 91.34% branches / 75.81% functions (native type stripping, re-measured 2026-11-17 on main `1901f53`, Node v26.13.1) |
+| Web unit (`web/test/`) | pure logic of `web/src/*.ts` (theme, sort, routes, filters, columns, keyboard, ac-math, dates, markdown, drafts, API client, board state/scope, identity, members, moves, refresh, realtime + the Phase 2–5 module set: acs, archive, artifacts, auth, batch, board-view, bootstrap, claims, comments, dashboard, detail, drag, menus, new-task, opencode, project-settings, projects, relations, sse, task-edit) + the file-size and lint-frontend guardrails (§3) | `node:test` on Node's native TS type stripping (`--experimental-strip-types` + `web/test/register-ts.mjs`; `npm run test:unit`; coverage: `npm run test:unit:coverage`) | **49** test files (47 per-module + the two guardrails) + shared `test-helpers.ts`/`board-harness.ts`, ~**22.1k** LOC total for `web/test/*.ts`, **1006** tests (re-measured 2026-11-28) | **~8.7s** wall (suite duration 8.16s + the ~0.4s `lint:frontend` pre-step; re-measured 2026-11-28 — was ~31s pre-P5 F5, when a leaked 30s SSE disconnect timer floored the run) | **96.04%** lines / 91.20% branches / 76.71% functions (all-files total now also includes `web/scripts/lint-frontend.mjs`; native type stripping, re-measured 2026-11-28, Node v26.13.1) |
 | Playwright E2E (`web/e2e/`) | full UI against a real `ravn-server` + prebuilt `web/dist` | `playwright test` (`npm run test:e2e`) | 44 spec files + shared `fixtures.ts`/`helpers.ts`/`global-setup.ts`/`flake-reporter.ts`, **15,302** LOC total for `web/e2e/*.ts`, **205** tests (re-measured 2026-11-17) | **~49.6s** wall (default workers); one shared `ravn-server` per worker (+ a few isolated spins); prereqs built once per run by the dedicated `e2e/global-setup.ts` globalSetup — mtime-staleness check, and the server binary is staged via temp copy + atomic rename so a worker can never start a mid-write binary (no ETXTBSY race) | not measured (E2E is the integration proof) |
 
 All three run in CI on every push/PR (`.github/workflows/ci.yml`,
@@ -46,7 +46,7 @@ cd web && npm run build && cd ..   # E2E serves web/dist
 cd web && npx playwright test      # or: make e2e (builds as needed)
 ```
 
-## 2. Coverage baselines (re-measured post Phases 2–5 on 2026-11-17, main `1901f53`; previous passes: post-multiuser epic 2026-11-09, 2026-10-31, Phase 1 re-measurement 2026-11-11 corrected by independent re-measurement on 2026-11-12, main `e0cfe9f`)
+## 2. Coverage baselines (re-measured post Phases 2–5 on 2026-11-17, main `1901f53`; latest pass: 2026-11-28 after the lint-frontend guardrail landed — see "Measured totals" below; previous passes: post-multiuser epic 2026-11-09, 2026-10-31, Phase 1 re-measurement 2026-11-11 corrected by independent re-measurement on 2026-11-12, main `e0cfe9f`)
 
 ### Go — per package, statements (`go test ./... -cover`)
 
@@ -162,8 +162,11 @@ in Phases 2–5 did add real coverage on top (e.g. `api.ts` 85.89% → 98.01%).
 
 The `web/test/file-size.test.ts` guardrail test adds no covered production
 code (it reads the file system only), so it is invisible to this table. The
-`src/ui/*` row groups the seven extracted UI primitives, all measured at
-100/100/100.
+`web/test/lint-frontend.test.ts` guardrail test IS visible: it imports
+`web/scripts/lint-frontend.mjs` (the stdlib-only architecture lint, exercised
+at 95.41% lines by those tests), so the all-files total counts
+`web/scripts/` alongside `web/src/` since 2026-11-28. The `src/ui/*` row
+groups the seven extracted UI primitives, all measured at 100/100/100.
 
 The Phase 2–5 extractions landed covered by construction — every new module is
 ≥95% line except `sse.ts` (95.42%; its residual ranges are reconnection-timer
@@ -203,9 +206,9 @@ Notes:
 The plain reporter writes the table to **stdout** with a stable total line
 (exactly as printed, including spacing):
 
-    ℹ all files    |  95.80 |    91.34 |   75.81 |
+    ℹ all files    |  96.04 |    91.20 |   76.71 |
 
-Pipe-friendly one-liner (POSIX awk; prints `95.80` = total line %; the suite's
+Pipe-friendly one-liner (POSIX awk; prints `96.04` = total line %; the suite's
 own pass/fail exit code is preserved by piping only after the command). The
 match is on row *content*, not the prefix, because the prefix differs between
 Node versions:
@@ -266,7 +269,11 @@ coverage-gate.sh c.out web-unit-coverage.log` must FAIL; defaults must PASS).
 Measured totals as of 2026-11-17 (post Phases 2–5, main `1901f53`): Go
 **84.7%** statements (`go tool cover -func` total line); web unit total lines
 **95.80%** on Node v26.13.1 under native type stripping (`npm run
-test:unit:coverage` all-files row). `WEB_FLOOR` was ratcheted up 65 → **95** in
+test:unit:coverage` all-files row). Re-measured 2026-11-28 after the
+lint-frontend guardrail landed: web unit all-files total lines **96.04%** on
+Node v26.13.1 — note the scope now includes `web/scripts/lint-frontend.mjs`
+(see "Coverage mechanism" above); floors unchanged (WEB_FLOOR=95, GO_FLOOR=80).
+`WEB_FLOOR` was ratcheted up 65 → **95** in
 the same change (P5 F6 made the measurement honest, so the old floor no longer
 reflected what the pipeline actually sees); `GO_FLOOR` stays at 80 — both
 floors now have headroom. Previous pass (2026-11-09, post multi-user epic): Go
@@ -338,6 +345,26 @@ cd web && npm run test:unit:coverage
   stale or phantom entries. It runs inside the normal `npm run test:unit`
   glob, so both CI pipelines catch violations automatically. Design and
   rules: [`docs/FRONTEND_ARCHITECTURE.md`](./FRONTEND_ARCHITECTURE.md) §6.
+- Architecture lint guardrail: `web/scripts/lint-frontend.mjs` is a stdlib-only
+  Node script (NO new dependency — no eslint/prettier) enforcing the frontend
+  architecture rules in
+  [`docs/FRONTEND_ARCHITECTURE.md`](./FRONTEND_ARCHITECTURE.md) §1–§4, §7:
+  module boundary for `web/src/modules/` + `ui/` (no composition-root imports,
+  no x-* directive literals, at most one factory per module), a shrinking
+  allowlist of `any` escapes across all of `web/src`, and the flat-namespace
+  binding check between `index.html` and `Object.keys(ravnApp())`. It runs as
+  `npm run lint:frontend` (~0.4s) and is wired as the pre-step of
+  `test:unit`, so every local test run catches violations; both CI pipelines
+  additionally run it as a dedicated "Check frontend architecture
+  (lint:frontend)" step placed right after the Go depguard step (the explicit
+  mirror — unlike the file-size guardrail, this one does need a workflow step,
+  because CI instruments `test:unit:coverage`, not `test:unit`). Its scanner
+  mechanics are unit-tested by `web/test/lint-frontend.test.ts` on throwaway
+  fixture trees (`mkdtemp`, no committed fixtures): a full real-repo scan is
+  deliberately NOT run inside the test glob, so in-flight refactors don't make
+  the suite brittle. The script's own allowlists (any-escapes, known template
+  literals) only ever shrink — stale entries fail the scan, exactly like the
+  file-size allowlist.
 
 ### E2E tests (Playwright)
 
@@ -404,7 +431,7 @@ re-measured fresh post multi-user epic (2026-11-09) and again post Phases 2–5
 |---|---|---|
 | Go full suite (no race) | **~5.8s**; slowest package `internal/interface/http` ~3.4s wall | ≤ 30s; `internal/interface/http` ≤ 4s — met via the §3 SSE deadline seam (A1, 41a6479) |
 | Go full suite (`-race`, CI) | **24.0s** | ≤ 60s |
-| Web unit | **~8.2s** (947 tests; wall floored at ~31s pre-P5 F5 by leaked 30s SSE disconnect timers, now captured test-side) | ≤ 15s |
+| Web unit | **~8.7s** (1006 tests incl. the ~0.4s `lint:frontend` pre-step; re-measured 2026-11-28 — wall was floored at ~31s pre-P5 F5 by leaked 30s SSE disconnect timers, now captured test-side) | ≤ 15s |
 | E2E (local, default workers) | **~49.6s** (205 passed) | ≤ 60s; one shared `ravn-server` per worker (+ a few isolated spins) — realized by the §3 fixture; prereqs built once in the globalSetup hook (§1) |
 | E2E memory | ~6GB peak chromium; `ravn-server` count bounded by worker count, not spec count (fixture) | keep total < 8GB on a 16GB runner box |
 
