@@ -2,14 +2,24 @@
 
 Audited 2026-11-11 against `web/` at main (`app.ts` = 6,448 lines,
 `index.html` = 3,654 lines, 816 `x-*` attribute occurrences, 229
-`data-testid` anchors). This document is the planning contract for extracting
+`data-testid` anchors). **Re-measured 2026-11-29** (main `0ad910b`) via the
+reproducible script `scripts/measure-frontend.mjs`: `app.ts` = 3,610 lines,
+`index.html` = 4,633 lines, 640 valued `x-*` attributes (+121 bare `x-cloak`),
+318 `data-testid` anchors (308 distinct values), and the flat root namespace
+(`ravnApp()`) exposes 565 entries. Where a number below carries an older
+measurement date it is a historical snapshot from that phase's landing commit;
+re-run the script whenever the numbers drift.
+
+This document is the planning contract for extracting
 the `web/src/app.ts` monolith into modules. **No code moves in Phase 0** —
 this file plus the coverage baselines in `docs/TESTING.md` and the file-size
 guardrail (§6) are the only deliverables.
 
 ## 1. Current state & target layout
 
-`web/src/` today (measured 2026-11-11):
+`web/src/` at audit start (measured 2026-11-11 — pre-modularization baseline;
+current numbers are in the "Current state" paragraph below and in
+`scripts/measure-frontend.mjs` output):
 
 | File | Lines | Role |
 |---|---:|---|
@@ -78,6 +88,31 @@ through the existing `_detailModule()` seam; two hooks — `closeDashboardNav`,
 the first-load `openDeepLinkedTask` (always-reload + new-project-recovery
 semantics) and the two were kept apart. Every Phase 5 carry-over is now settled;
 no candidate extraction remains.
+
+**Current state (main `0ad910b`, re-measured 2026-11-29 via
+`scripts/measure-frontend.mjs` — run that script before quoting any of these
+numbers).** `app.ts` is **3,610** lines; the flat root exposes **565** entries.
+`modules/` holds **24** `.ts` files (8,304 lines) — the feature modules above
+plus two later arrivals: `projects-overview.ts` (the `/projects` overview page
+module) and `version-guard.ts` (the pure shared 409 rebase/retry-once engine);
+`dashboard-charts.ts` remains a pure chart-math core living in the directory.
+`ui/` holds the same seven primitives (458 lines). Flat cores today:
+`api.ts` 625, `types.ts` 581, `util.ts` 406, `realtime.ts` 326, `focus.ts` 221,
+`routes.ts` 220, `filters.ts` 213, `sort.ts` 198, `keyboard.ts` 158, `md.ts`
+153, `refresh.ts` 159, `members.ts` 120, `moves.ts` 180, `identity.ts` 84,
+`columns.ts` 86, `drafts.ts` 73, `theme.ts` 61, `ac-math.ts` 55,
+`board-scope.ts` 27, `main.ts` 7. Whole tree: **54** `.ts` files /
+**16,337** lines under `web/src/`. `index.html` is **4,633** lines: 640 valued
+`x-*` attributes (x-text 249, x-show 175, x-model 69, x-if 69, x-for 62,
+x-html 8, x-transition 6, x-data/x-init 1 each; plus 121 bare boolean
+`x-cloak` and 336 `@`-event / 438 `:`-bind shorthand attributes outside the
+long form), **318** `data-testid` anchors over 308 distinct values (9 names
+duplicated deliberately — board-search-input, board-scope-select, the four sort
+controls, card-density-toggle, show-archived-toggle ×2 each and
+copy-artifact-btn ×3), and 24 `<section>` opens vs 23 closes: the task-detail
+Comments panel (`index.html` ~line 4072) has no explicit `</section>` — the
+parser implicitly closes it at the left-column div, E2E is green, but it is a
+known latent quirk.
 
 **Target layout:**
 
@@ -561,12 +596,15 @@ into an already-landed module (same pattern as `selectProject` before the
 ## 3. The driving constraint (why extraction looks the way it does)
 
 1. **The UI surface stays declarative Alpine template in `index.html`, and it
-   STAYS there.** No migration to components/framework. Every one of the ~570+
-   `x-*` bindings resolves against ONE flat namespace: the object returned by
-   `ravnApp()` at `x-data="app()"`. Nested Alpine subcomponents are explicitly
-   REJECTED — they would sever those bindings, the 229 `data-testid` anchors
-   that the E2E suite locates with, and `web/test/app.test.ts`, which drives a
-   real bare-object component.
+   STAYS there.** No migration to components/framework. Every one of the 640
+   valued `x-*` attributes (re-measured 2026-11-29 via
+   `scripts/measure-frontend.mjs`; their expressions carry 796 scope
+   references, all resolved against the root — lint rule C) resolves against
+   ONE flat namespace: the object returned by `ravnApp()` at
+   `x-data="app()"`. Nested Alpine subcomponents are
+   explicitly REJECTED — they would sever those bindings, the 318 `data-testid`
+   anchors (308 distinct values) that the E2E suite locates with, and
+   `web/test/app.test.ts`, which drives a real bare-object component.
 2. **Extraction keeps ONE flat Alpine root namespace.** Moving code out of
    `app.ts` changes *where logic lives*, never *what name the template binds*.
    Every bound name remains a top-level entry of `ravnApp()`'s returned object
@@ -723,15 +761,17 @@ result. Steps for moving concern **X**:
    `init()`/`connect` paths exactly once; teardown on every existing close
    path. Re-export any symbol that previously came from `app.ts` (§4 rule 6).
 4. **Flat-namespace verification.** Diff the key list of `ravnApp()`'s
-   returned object before vs after — a throwaway node script (jiti, fake
-   window like `bootIdempotencyHarness`) that prints `Object.keys(ravnApp())`
+   returned object before vs after — a throwaway node script (native TS type
+   stripping via `--experimental-strip-types --import ./test/register-ts.mjs`,
+   fake window like `bootIdempotencyHarness`) that prints `Object.keys(ravnApp())`
    sorted; commit nothing from it. Every name must still be present and
    writable (field or setter-backed). `git diff -- index.html` must be EMPTY;
    if the template needed a change to make behavior work, the extraction is
    wrong — stop and fix the adapter instead.
 5. **Tests: move assertions, don't duplicate them.** Create/extend
-   `web/test/<x>.test.ts` (node:test + jiti, module-prefixed titles per
-   `docs/TESTING.md` §3) covering the extracted logic by calling the module
+   `web/test/<x>.test.ts` (node:test on Node's native TS type stripping —
+   `--experimental-strip-types --import ./test/register-ts.mjs`; module-prefixed
+   titles per `docs/TESTING.md` §3) covering the extracted logic by calling the module
    directly. In `app.test.ts`, convert component-mediated tests of moved
    logic to call the new function; keep only true adapter/integration
    assertions on the root. Never weaken an existing assertion during a move.
@@ -739,16 +779,20 @@ result. Steps for moving concern **X**:
    ```bash
    cd web && npm run test:unit      # ≤15s budget — includes the §6 guardrail
    cd web && npm run build          # tsc catches contract/type drift
-   cd web && npm run test:e2e       # ~47s; run on EVERY extraction (the data-
-                                    # testid locators are the contract proof)
+    cd web && npm run test:e2e       # ~52s for 220 tests (re-measured 2026-11-29);
+                                     # run on EVERY extraction (the data-testid
+                                     # locators are the contract proof)
    ```
 7. **Coverage & baselines.** `npm run test:unit:coverage`: the new file must
     be ≥90% lines at birth for P1 pure cores (precedent: `board-scope.ts`
     100%, `moves.ts` 100% post-Phase 1) and ≥80% for P2 modules; total web line coverage
-    may not drop. Caveat: on type-heavy files the Node-26 + jiti line-mapping
-    artifact can print a line % below 90 even though raw V8 hit data shows full
-    execution — `columns.ts`/`keyboard.ts` are the Phase 1 instances; judge such
-    files on V8-truth and document it (`docs/TESTING.md` §2 footnote).
+     may not drop. (Historical note: under the former jiti loader, type-heavy
+     files could print a line % below 90 even though raw V8 hit data showed full
+     execution — `columns.ts`/`keyboard.ts` were the Phase 1 instances. Since P5 F6's
+     switch to Node's native type stripping (2026-11-17) the printed numbers are
+     the exact on-disk line truth, so a discrepancy now signals a real coverage
+     gap or a new mapping bug to investigate — not an accepted artifact; see
+     `docs/TESTING.md` §2 "Coverage mechanism".)
     Re-measure the per-file table in `docs/TESTING.md` §2 when a
    phase lands and update it with the date. If `app.ts` crosses below the §6
    cap, remove its allowlist entry in the same commit that made it happen.
@@ -761,30 +805,35 @@ result. Steps for moving concern **X**:
 ## 6. File-size guardrail (design; implementation: `web/test/file-size.test.ts`)
 
 **Mechanism.** A dependency-free `node:test` unit test — NOT a linter rule —
-asserts that no TypeScript source under `web/src/` exceeds **800 lines**.
+asserts that no TypeScript source **anywhere in the recursive `web/src/**`
+tree (flat roots, `modules/`, `ui/`, at any depth)** exceeds **800 lines**.
 Chosen over adding a lint tool because the repo's web stack is deliberately
 dependency-light (`docs/TESTING.md` §3) and `npm run test:unit`
-(`node --import jiti/register --test test/*.test.ts`) already runs every file
+(`node --experimental-strip-types --import ./test/register-ts.mjs --test
+test/*.test.ts`, preceded by the `lint:frontend` step) already runs every file
 matching `web/test/*.test.ts`, so the guardrail lands in **both** local runs
 and both CI workflows (GitHub + Forgejo invoke the same npm script — see
 `docs/TESTING.md` §1) with zero workflow edits.
 
-**Scope.** `web/src/**/*.ts` only. `index.html` (template — exempt by design,
-it is not a monolith risk in the same sense), `style.css`, `web/e2e/` and
+**Scope.** `web/src/**/*.ts` only, walked **recursively at any depth** — a new
+subdirectory under `web/src/` is in scope from day one (this is what keeps the
+cap honest as modules grow). `index.html` (template — exempt by design, it is
+not a monolith risk in the same sense), `style.css`, `web/e2e/` and
 `web/test/` are out of scope. Line count = newline-separated segments with a
 trailing final newline not counted as an extra blank line (matches `wc -l`).
 
 **Cap: 800 lines.** Rationale: the largest *healthy* file today is `api.ts`
-at 567; 800 leaves ~40% headroom above every existing non-monolith file, so
-no legitimate module hits it while a concern that does should be split along
-surface lines (§2 shows the splits are already known) rather than the cap
-being raised. **The cap is never raised.**
+at 625 (re-measured 2026-11-29); 800 leaves ~28% headroom above it and far
+more above every other existing non-monolith file, so no legitimate module hits
+it while a concern that does should be split along surface lines (§2 shows the
+splits are already known) rather than the cap being raised. **The cap is never
+raised.**
 
 **Allowlist (the shrinking part).** An explicit in-test set of relative paths
 allowed to exceed the cap. Today it contains exactly one entry:
 
 ```
-app.ts  — 3,626 lines (main `1901f53`, measured 2026-11-17)
+app.ts  — 3,610 lines (main `0ad910b`, measured 2026-11-29)
 ```
 
 Rules that keep the allowlist honest and monotonically shrinking:

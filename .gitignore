@@ -49,5 +49,5 @@ go.work.sum
 .run-local/
 
 # one-off design mockups — do not commit
-/mockup.html
+/docs/mockup-prototype.html
 /design-logos/

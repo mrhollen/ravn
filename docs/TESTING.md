@@ -8,7 +8,9 @@ refresh for frontend-modularization Phase 0, and again post Phase 1 completion
 failed an independent re-measurement. Re-measured in full on 2026-11-17 after
 frontend-modularization Phases 2–5 (main `1901f53`), including the web-unit
 runner's switch from jiti to Node's native TypeScript type stripping (§2,
-"coverage mechanism"). This document is the source of
+"coverage mechanism"). Suite sizes (web unit + E2E) re-measured **2026-11-29**
+via the reproducible script `scripts/measure-frontend.mjs` — re-run it before
+quoting any size number here. This document is the source of
 truth for how ravn is tested, the measured baselines, and the conventions new
 tests must follow.
 Improvements are tracked as tasks on the Ravn board (see
@@ -19,8 +21,8 @@ Improvements are tracked as tasks on the Ravn board (see
 | Suite | What it covers | Runner | Size (2026-10-31, post-epic) | Wall time (local, 12-core) | Coverage |
 |---|---|---|---|---|---|
 | Go unit + integration (`internal/`, `cmd/`) | domain rules, application use-cases, SQLite repos, HTTP handlers, MCP tools | `go test` (+ `-race` in CI) | 137 files, **50,546** LOC (re-measured post-multiuser epic, 2026-11-09; was 91 / 38,080 on 2026-10-31) | **~5.8s** total (no race); `-race` **24.0s**; slowest package `internal/interface/http` ~3.4s wall no-race (re-measured 2026-11-17, main `1901f53`) | **84.7%** statements total (re-measured 2026-11-17) |
-| Web unit (`web/test/`) | pure logic of `web/src/*.ts` (theme, sort, routes, filters, columns, keyboard, ac-math, dates, markdown, drafts, API client, board state/scope, identity, members, moves, refresh, realtime + the Phase 2–5 module set: acs, archive, artifacts, auth, batch, board-view, bootstrap, claims, comments, dashboard, detail, drag, menus, new-task, opencode, project-settings, projects, relations, sse, task-edit) + the file-size and lint-frontend guardrails (§3) | `node:test` on Node's native TS type stripping (`--experimental-strip-types` + `web/test/register-ts.mjs`; `npm run test:unit`; coverage: `npm run test:unit:coverage`) | **49** test files (47 per-module + the two guardrails) + shared `test-helpers.ts`/`board-harness.ts`, ~**22.1k** LOC total for `web/test/*.ts`, **1006** tests (re-measured 2026-11-28) | **~8.7s** wall (suite duration 8.16s + the ~0.4s `lint:frontend` pre-step; re-measured 2026-11-28 — was ~31s pre-P5 F5, when a leaked 30s SSE disconnect timer floored the run) | **96.04%** lines / 91.20% branches / 76.71% functions (all-files total now also includes `web/scripts/lint-frontend.mjs`; native type stripping, re-measured 2026-11-28, Node v26.13.1) |
-| Playwright E2E (`web/e2e/`) | full UI against a real `ravn-server` + prebuilt `web/dist` | `playwright test` (`npm run test:e2e`) | 44 spec files + shared `fixtures.ts`/`helpers.ts`/`global-setup.ts`/`flake-reporter.ts`, **15,302** LOC total for `web/e2e/*.ts`, **205** tests (re-measured 2026-11-17) | **~49.6s** wall (default workers); one shared `ravn-server` per worker (+ a few isolated spins); prereqs built once per run by the dedicated `e2e/global-setup.ts` globalSetup — mtime-staleness check, and the server binary is staged via temp copy + atomic rename so a worker can never start a mid-write binary (no ETXTBSY race) | not measured (E2E is the integration proof) |
+| Web unit (`web/test/`) | pure logic of `web/src/*.ts` (theme, sort, routes, filters, columns, keyboard, ac-math, dates, markdown, drafts, API client, board state/scope, identity, members, moves, refresh, realtime + the Phase 2–5 module set: acs, archive, artifacts, auth, batch, board-view, bootstrap, claims, comments, dashboard, dashboard-charts, detail, drag, menus, new-task, opencode, project-settings, projects, projects-overview, relations, sse, task-edit, version-guard) + the file-size and lint-frontend guardrails (§3) | `node:test` on Node's native TS type stripping (`--experimental-strip-types` + `web/test/register-ts.mjs`; `npm run test:unit`; coverage: `npm run test:unit:coverage`) | **66** test files (64 per-module / per-flat-core + the two guardrails) + shared `test-helpers.ts`/`board-harness.ts`, **22,211** lines total for `web/test/*.ts`, **1021** tests (re-measured 2026-11-29 via `scripts/measure-frontend.mjs`; static declarations are 1,011 — the remaining 10 come from one loop-generated block in `relations-module.test.ts`) | **~9s** wall (suite duration 8.49s + the ~0.5s `lint:frontend` pre-step; re-measured 2026-11-29 — was ~31s pre-P5 F5, when a leaked 30s SSE disconnect timer floored the run) | **96.04%** lines / 91.20% branches / 76.71% functions (all-files total now also includes `web/scripts/lint-frontend.mjs`; native type stripping, re-measured 2026-11-28, Node v26.13.1) |
+| Playwright E2E (`web/e2e/`) | full UI against a real `ravn-server` + prebuilt `web/dist` | `playwright test` (`npm run test:e2e`) | 47 spec files + shared `fixtures.ts`/`helpers.ts`/`global-setup.ts`/`flake-reporter.ts`/`seed.ts`, **15,876** lines total for `web/e2e/*.ts` (specs alone: 15,184), **220** tests (re-measured 2026-11-29 via `scripts/measure-frontend.mjs`; full run passed the same day) | **~52s** wall (220 passed, local default workers; re-run 2026-11-29); one shared `ravn-server` per worker (+ a few isolated spins); prereqs built once per run by the dedicated `e2e/global-setup.ts` globalSetup — mtime-staleness check, and the server binary is staged via temp copy + atomic rename so a worker can never start a mid-write binary (no ETXTBSY race) | not measured (E2E is the integration proof) |
 
 All three run in CI on every push/PR (`.github/workflows/ci.yml`,
 `.forgejo/workflows/ci.yml`): `go test -race ./... -coverprofile=c.out -cover`
@@ -185,9 +187,9 @@ the floors" below.
 
 Notes:
 
-- `web/src/app.ts` is a **3,626-line** composition root (was a 6,448-line
-  monolith at the Phase 0 audit; re-measured post Phase 5 on 2026-11-17)
-  holding most UI state; its low *unit* coverage is partly structural — large DOM/init
+- `web/src/app.ts` is a **3,610-line** composition root (was a 6,448-line
+  monolith at the Phase 0 audit; re-measured 2026-11-29 via
+  `scripts/measure-frontend.mjs`) holding most UI state; its low *unit* coverage is partly structural — large DOM/init
   sections are only reachable through E2E. Extracting pure logic from app.ts
   (as was done for moves/refresh/realtime/drafts) is the lever that keeps
   raising unit coverage without adding brittle DOM tests; the full extraction
@@ -197,9 +199,92 @@ Notes:
 - `src/types.ts` is the wire-contract module: mostly `interface`/type
   declarations plus a handful of const tables (`STATUSES`, `COMMENT_KINDS`, …).
   Under native type stripping it measures **100%** — erased type declarations
-  are no longer counted as uncovered runtime lines (under jiti they read as
+   are no longer counted as uncovered runtime lines (under jiti they read as
   residue, which is why the old table showed 40.12%). Every runtime line
   executes; nothing to do here.
+
+### Web unit — per-file size & test declarations (re-measured 2026-11-29)
+
+Line counts and static test-declaration counts (`test(`/`it(` at statement
+level) for each `web/test/*.test.ts`, as produced by
+`scripts/measure-frontend.mjs` from the repo root — re-run it to refresh this
+table:
+
+| File | Lines | Tests (static) |
+|---|---:|---:|
+| detail-module.test.ts | 1,430 | 81 |
+| task-edit-module.test.ts | 945 | 55 |
+| root-wiring.test.ts | 902 | 19 |
+| drag-module.test.ts | 787 | 44 |
+| archive-module.test.ts | 694 | 31 |
+| project-settings-module.test.ts | 656 | 22 |
+| api.test.ts | 637 | 33 |
+| relations-module.test.ts | 634 | 42 |
+| dashboard-module.test.ts | 614 | 15 |
+| artifacts-module.test.ts | 565 | 32 |
+| acs-module.test.ts | 564 | 34 |
+| auth-module.test.ts | 561 | 22 |
+| dashboard-nav.test.ts | 511 | 4 |
+| detail-features.test.ts | 505 | 6 |
+| board-view-module.test.ts | 468 | 17 |
+| board-state.test.ts | 460 | 15 |
+| bootstrap-module.test.ts | 454 | 14 |
+| projects-module.test.ts | 428 | 24 |
+| batch-module.test.ts | 428 | 16 |
+| multi-select.test.ts | 423 | 15 |
+| sse-module.test.ts | 413 | 17 |
+| archive-root.test.ts | 408 | 11 |
+| comments-module.test.ts | 386 | 21 |
+| board-module.test.ts | 379 | 18 |
+| lint-frontend.test.ts | 370 | 16 |
+| focus.test.ts | 350 | 17 |
+| realtime.test.ts | 340 | 18 |
+| new-task-module.test.ts | 331 | 18 |
+| header-menus.test.ts | 329 | 11 |
+| claims-module.test.ts | 327 | 16 |
+| util.test.ts | 312 | 13 |
+| opencode-module.test.ts | 300 | 20 |
+| filters.test.ts | 296 | 20 |
+| projects-overview-module.test.ts | 290 | 8 |
+| routes.test.ts | 289 | 20 |
+| menus-module.test.ts | 289 | 17 |
+| task-drawer.test.ts | 283 | 16 |
+| opencode-root.test.ts | 278 | 7 |
+| version-guard.test.ts | 246 | 12 |
+| sort.test.ts | 243 | 16 |
+| discard-guards.test.ts | 227 | 7 |
+| project-settings-root.test.ts | 227 | 6 |
+| dashboard-charts.test.ts | 219 | 6 |
+| file-size.test.ts | 190 | 4 |
+| moves.test.ts | 186 | 17 |
+| members.test.ts | 167 | 15 |
+| refresh.test.ts | 166 | 8 |
+| ui-tokens.test.ts | 150 | 8 |
+| acs-root.test.ts | 150 | 4 |
+| theme.test.ts | 129 | 7 |
+| drafts.test.ts | 124 | 7 |
+| url-sync.test.ts | 120 | 4 |
+| ui-card.test.ts | 118 | 9 |
+| columns.test.ts | 112 | 4 |
+| identity.test.ts | 109 | 6 |
+| keyboard.test.ts | 103 | 5 |
+| ui-dialog.test.ts | 93 | 6 |
+| ac-math.test.ts | 81 | 7 |
+| toasts.test.ts | 68 | 2 |
+| md.test.ts | 66 | 8 |
+| theme-consistency.test.ts | 65 | 1 |
+| board-scope.test.ts | 59 | 4 |
+| ui-controls.test.ts | 53 | 6 |
+| ui-toast.test.ts | 41 | 4 |
+| claims-root.test.ts | 40 | 2 |
+| card-density.test.ts | 23 | 1 |
+| **Total** | **22,211** | **1,011** |
+
+The runtime suite executes **1,021** tests: `relations-module.test.ts` holds
+two table-driven loops, each a single `test(` declaration iterating a 6-case
+case table (`exclusionCases()` for relation filtering, `wireMapCases()` for
+wire mapping), so it yields 52 runtime tests from 42 static declarations. No
+other file generates tests dynamically.
 
 #### Extracting the total for CI gates
 
@@ -339,9 +424,9 @@ cd web && npm run test:unit:coverage
   third time, extract a shared helper in `web/test/`.
 - Prefer testing the *extracted* pure functions (util, moves, refresh,
   realtime, drafts) over reaching into app.ts DOM code; E2E covers the DOM.
-- File-size guardrail: `web/test/file-size.test.ts` caps every `.ts` under
-  `web/src/` at **800 lines**, with an explicit allowlist that currently holds
-  only `app.ts` (3,626 lines, re-measured 2026-11-17) and can only shrink — a second test fails on
+- File-size guardrail: `web/test/file-size.test.ts` caps every `.ts` anywhere in
+  the recursive `web/src/**` tree (flat roots, `modules/`, `ui/`) at **800 lines**, with an explicit allowlist that currently holds
+  only `app.ts` (3,610 lines, re-measured 2026-11-29) and can only shrink — a second test fails on
   stale or phantom entries. It runs inside the normal `npm run test:unit`
   glob, so both CI pipelines catch violations automatically. Design and
   rules: [`docs/FRONTEND_ARCHITECTURE.md`](./FRONTEND_ARCHITECTURE.md) §6.
@@ -425,14 +510,15 @@ cd web && npm run test:unit:coverage
 
 Measured on a 12-core / 64GB Linux box, 2026-10-30; "Current" actuals
 re-measured fresh post multi-user epic (2026-11-09) and again post Phases 2–5
-(2026-11-17). CI targets 2 workers for E2E.
+(2026-11-17); the web unit and E2E rows were re-run on 2026-11-29 alongside the
+`scripts/measure-frontend.mjs` refresh. CI targets 2 workers for E2E.
 
 | Budget | Current (measured 2026-11-17) | Target |
 |---|---|---|
 | Go full suite (no race) | **~5.8s**; slowest package `internal/interface/http` ~3.4s wall | ≤ 30s; `internal/interface/http` ≤ 4s — met via the §3 SSE deadline seam (A1, 41a6479) |
 | Go full suite (`-race`, CI) | **24.0s** | ≤ 60s |
-| Web unit | **~8.7s** (1006 tests incl. the ~0.4s `lint:frontend` pre-step; re-measured 2026-11-28 — wall was floored at ~31s pre-P5 F5 by leaked 30s SSE disconnect timers, now captured test-side) | ≤ 15s |
-| E2E (local, default workers) | **~49.6s** (205 passed) | ≤ 60s; one shared `ravn-server` per worker (+ a few isolated spins) — realized by the §3 fixture; prereqs built once in the globalSetup hook (§1) |
+| Web unit | **~9s** (1021 tests incl. the ~0.5s `lint:frontend` pre-step; re-measured 2026-11-29 — wall was floored at ~31s pre-P5 F5 by leaked 30s SSE disconnect timers, now captured test-side) | ≤ 15s |
+| E2E (local, default workers) | **~52s** (220 passed; re-run 2026-11-29) | ≤ 60s; one shared `ravn-server` per worker (+ a few isolated spins) — realized by the §3 fixture; prereqs built once in the globalSetup hook (§1) |
 | E2E memory | ~6GB peak chromium; `ravn-server` count bounded by worker count, not spec count (fixture) | keep total < 8GB on a 16GB runner box |
 
 Rules for keeping the budgets:
