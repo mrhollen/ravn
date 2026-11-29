@@ -202,3 +202,88 @@ test("routes: mobile breakpoint — pinned at md (768px), exclusive below, deskt
     assert.equal(isMobileDetailViewport(), false);
   }
 });
+
+// Full-page task-route parse/decode, mobile viewport breakpoint constant, and
+// board query-string parse/build moved from app.test.ts (organizational split —
+// same tests, byte-identical bodies).
+
+test("FullPage: taskRouteIdFromPath parses only single-segment /tasks/<id> routes", () => {
+  assert.equal(taskRouteIdFromPath("/"), null, "board route has no task");
+  assert.equal(taskRouteIdFromPath(""), null);
+  assert.equal(taskRouteIdFromPath("/tasks/01M47MWHWW0M1Q3WZYFGFHXTYZ"), "01M47MWHWW0M1Q3WZYFGFHXTYZ");
+  assert.equal(taskRouteIdFromPath("/tasks/"), null, "empty id segment is not a route");
+  assert.equal(taskRouteIdFromPath("/tasks/a/b"), null, "nested segments are not a route");
+  assert.equal(taskRouteIdFromPath("/other/x"), null);
+  assert.equal(taskRouteIdFromPath("/api/v1/tasks/abc"), null);
+  assert.equal(taskRouteIdFromPath("/tasks/%20"), null, "whitespace-only id is not a route");
+});
+test("FullPage: taskRouteIdFromPath decodes URI-encoded ids and survives bad %-sequences", () => {
+  assert.equal(taskRouteIdFromPath("/tasks/ab%41c"), "abAc");
+  // A malformed %-sequence makes decodeURIComponent throw — the raw segment is
+  // returned rather than letting a URL take the app down.
+  assert.equal(taskRouteIdFromPath("/tasks/%ZZ"), "%ZZ");
+});
+test("FullPage: taskRoutePath round-trips through the parser", () => {
+  const id = "01M47MWHWW0M1Q3WZYFGFHXTYZ";
+  assert.equal(taskRoutePath(id), "/tasks/" + id);
+  assert.equal(taskRouteIdFromPath(taskRoutePath(id)), id);
+});
+test("Modal: isMobileDetailViewport sits just below Tailwind's md (768px) breakpoint", () => {
+  assert.equal(MOBILE_DETAIL_MAX_WIDTH, 768);
+  assert.equal(isMobileDetailViewport(375), true, "phone width is mobile");
+  assert.equal(isMobileDetailViewport(767), true, "one px below md is still mobile");
+  assert.equal(isMobileDetailViewport(768), false, "md itself is the modal/desktop side");
+  assert.equal(isMobileDetailViewport(1280), false);
+});
+test("URL Sync: parseBoardQueryParams parses all supported board filter, sort, and project parameters", () => {
+  const search = "?project=01M3J9HHEGY26V7142C0603A3S&priority=4&owner=antigravity&due=today&unblocked=1&q=mcp&sort=priority&dir=asc";
+  const params = parseBoardQueryParams(search);
+
+  assert.equal(params.project, "01M3J9HHEGY26V7142C0603A3S");
+  assert.equal(params.priority, "4");
+  assert.equal(params.owner, "antigravity");
+  assert.equal(params.due, "today");
+  assert.equal(params.unblocked, true);
+  assert.equal(params.q, "mcp");
+  assert.equal(params.sort, "priority");
+  assert.equal(params.dir, "asc");
+
+  // Invalid or 'all' values fall back cleanly
+  const emptyParams = parseBoardQueryParams("?priority=all&owner=all&due=invalid&unblocked=0&sort=unknown&dir=sideways");
+  assert.equal(emptyParams.priority, undefined);
+  assert.equal(emptyParams.owner, undefined);
+  assert.equal(emptyParams.due, undefined);
+  assert.equal(emptyParams.unblocked, undefined);
+  assert.equal(emptyParams.sort, undefined);
+  assert.equal(emptyParams.dir, undefined);
+});
+test("URL Sync: buildBoardQueryString round-trips and omits empty/default parameters", () => {
+  const qs = buildBoardQueryString({
+    project: "proj_1",
+    priority: "3",
+    owner: "agent_qa",
+    due: "overdue",
+    unblocked: true,
+    q: "search query",
+    sort: "due_at",
+    dir: "desc",
+  });
+  assert.equal(
+    qs,
+    "?project=proj_1&priority=3&owner=agent_qa&due=overdue&unblocked=1&q=search+query&sort=due_at&dir=desc"
+  );
+
+  // When all filters are empty, only project (if present) is kept
+  const emptyFiltersQs = buildBoardQueryString({
+    project: "proj_1",
+    priority: "",
+    owner: "",
+    due: "",
+    unblocked: false,
+    q: "",
+  });
+  assert.equal(emptyFiltersQs, "?project=proj_1");
+
+  // When nothing is set, returns empty string
+  assert.equal(buildBoardQueryString({}), "");
+});

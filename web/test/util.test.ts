@@ -11,6 +11,7 @@ import {
   isStalledExpired,
   isTextArtifact,
   needsAttention,
+  parseChecklistText,
   safeStorage,
 } from "../src/util.ts";
 import { localYmd, withWindow } from "./test-helpers.ts";
@@ -281,4 +282,31 @@ test("isTextArtifact identifies log/command-output/trace and text file extension
   assert.equal(isTextArtifact({ kind: "screenshot", ref: "/artifacts/shot.png" }), false);
   assert.equal(isTextArtifact({ kind: "other", ref: "/artifacts/video.mp4" }), false);
   assert.equal(isTextArtifact({ kind: "url", ref: "https://github.com/org/repo" }), false);
+});
+
+// Checklist paste parsing moved from app.test.ts (organizational split —
+// byte-identical test body).
+
+test("AC: parseChecklistText strips markdown prefixes and extracts non-empty lines", () => {
+  const input = `
+- [ ] First item
+- [x] Second item
+* Third item
++ Fourth item
+1. Fifth item
+10. Tenth item
+[ ] Sixth item
+   Plain seventh item
+  `;
+  const result = parseChecklistText(input);
+  assert.deepEqual(result, [
+    "First item",
+    "Second item",
+    "Third item",
+    "Fourth item",
+    "Fifth item",
+    "Tenth item",
+    "Sixth item",
+    "Plain seventh item",
+  ]);
 });

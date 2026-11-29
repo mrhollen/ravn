@@ -279,3 +279,18 @@ test("readStoredMyProjects: '1' → true; missing or any other value → false",
   safeStorage.setItem(LS_MY_PROJECTS, "yes");
   assert.equal(readStoredMyProjects(), false, "anything but '1' → off");
 });
+
+// My-projects storage flag moved from app.test.ts (organizational split —
+// byte-identical test body). Complements the readStoredMyProjects checks
+// above with the 'junk' malformed-value case.
+
+test("MyProjects: readStoredMyProjects defaults to false and reads the persisted flag", () => {
+  safeStorage.clear();
+  assert.equal(readStoredMyProjects(), false, "no stored value → off");
+  safeStorage.setItem(LS_MY_PROJECTS, "1");
+  assert.equal(readStoredMyProjects(), true, "'1' → on");
+  safeStorage.setItem(LS_MY_PROJECTS, "0");
+  assert.equal(readStoredMyProjects(), false, "'0' → off");
+  safeStorage.setItem(LS_MY_PROJECTS, "junk");
+  assert.equal(readStoredMyProjects(), false, "anything but '1' → off");
+});
