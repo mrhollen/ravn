@@ -22,7 +22,7 @@ import {
 import { FOCUSABLE_SELECTOR, focusElementOnceVisible, focusWhenReady, openDialogFocus, type DialogFocus } from "./focus";
 import { createMenuController, menuFirstLastIndex, type MenuController } from "./modules/menus";
 import { createBoardModule, readStoredCardDensity } from "./modules/board";
-import type { BoardModule, CardDensity } from "./modules/board";
+import type { BoardModule } from "./modules/board";
 import { createBoardViewModule } from "./modules/board-view";
 import type { BoardViewModule } from "./modules/board-view";
 import {
@@ -34,12 +34,8 @@ import {
   HISTORY_DAY_OPTIONS,
   type CumulativeSummary,
   type DashboardModule,
-  type KpiSummary,
-  type PriorityBreakdownEntry,
   type ReportHistoryDays,
-  type StatusSummaryEntry,
   type ThroughputSummary,
-  type WorkloadEntry,
 } from "./modules/dashboard";
 import { createSseModule, sseTelemetry } from "./modules/sse";
 import type { SseModule } from "./modules/sse";
@@ -57,7 +53,7 @@ import type { AcsModule } from "./modules/acs";
 import { createCommentsModule } from "./modules/comments";
 import { createArtifactsModule, type ArtifactsModule } from "./modules/artifacts";
 import { createClaimsModule, type ClaimsModule } from "./modules/claims";
-import { createRelationsModule, type RelationView, type RelationsModule } from "./modules/relations";
+import { createRelationsModule, type RelationsModule } from "./modules/relations";
 import { createBootstrapModule, type BootstrapModule } from "./modules/bootstrap";
 import { createDetailModule, type DetailModule } from "./modules/detail";
 import type { CommentsModule } from "./modules/comments";
@@ -97,34 +93,22 @@ import {
   isProjectsOverviewPath,
   parseBoardQueryParams,
   taskRouteIdFromPath,
-  type BoardQueryParams,
 } from "./routes";
-import type { ColumnView } from "./columns";
 import type {
-  AcRow,
-  ActiveClaim,
   ActorInput,
   ArtifactKind,
-  ArtifactRow,
-  BlockerRef,
   Board,
   CommentKind,
-  CommentRow,
-  ListTasksParams,
   MemberRole,
   MembersRosterDTO,
-  OpenCodeAgentOption,
-  OpenCodeModelOption,
   OpenCodeOptionsResponse,
   ProjectOverviewRow,
   ProjectReport,
   ProjectReportHistory,
   ProjectWithCounts,
-  RelationRow,
   ReportHistoryBucket,
   SessionIdentity,
   SseConnectionStatus,
-  StartOpenCodeInput,
   StartOpenCodeResponse,
   Status,
   TaskDetail,
@@ -224,6 +208,86 @@ interface AlpineComponentProxy {
   /** x-data magic — registers a watcher on a component property (Alpine docs). */
   $watch?: (prop: string, callback: () => void) => void;
 }
+
+// ---------------------------------------------------------------------------
+// Delegation shims — index.html binds ~240 root names that are pure pass-
+// throughs into the lazily-built modules. Each such entry is one line: a typed
+// binder call (see shimFor below). The binders return a plain `function` (NOT
+// an arrow) whose body forwards to `this[accessor]()[method](…)` at CALL time,
+// so `this` is the Alpine reactive proxy exactly as in the old inline bodies,
+// and the accessor keeps building its module on first use. The bound type
+// mirrors the module method's parameters + return, so the root's inferred
+// surface — and every typed caller of it — is unchanged.
+// ---------------------------------------------------------------------------
+
+/** Module type per root accessor key — what a binder may forward into. */
+type RavnModules = {
+  _authModule: AuthModule;
+  _projectsModule: ProjectsModule;
+  _projectsOverviewModule: ProjectsOverviewModule;
+  _opencodeModule: OpenCodeModule;
+  _projectSettingsModule: ProjectSettingsModule;
+  _boardModule: BoardModule;
+  _boardViewModule: BoardViewModule;
+  _archiveModule: ArchiveModule;
+  _batchModule: BatchModule;
+  _dragModule: DragModule;
+  _acsModule: AcsModule;
+  _commentsModule: CommentsModule;
+  _artifactsModule: ArtifactsModule;
+  _claimsModule: ClaimsModule;
+  _relationsModule: RelationsModule;
+  _bootstrapModule: BootstrapModule;
+  _detailModule: DetailModule;
+  _newTaskModule: NewTaskModule;
+  _taskEditModule: TaskEditModule;
+  _dashboardModule: DashboardModule;
+  _sseModule: SseModule;
+};
+
+/** The accessors as seen from inside a shim body: all `this` needs to forward
+ *  one call (the accessor bodies themselves stay in ravnApp() below). */
+type RavnSelf = { [A in keyof RavnModules]: () => RavnModules[A] };
+
+/** Mirrors the parameter + return types of one module method. */
+type ShimOf<T, K extends keyof T> = T[K] extends (...args: infer P) => infer R ? (...args: P) => R : never;
+
+/** Typed binder factory for ONE module's delegation shims (banner above). Two
+ *  stages — accessor here, method at the call site — so tsgo resolves each
+ *  generic against concrete keys (a single two-arg call with a dependent K
+ *  constraint fails to infer under it). */
+function shimFor<A extends keyof RavnModules>(accessor: A) {
+  return <K extends keyof RavnModules[A] & string>(method: K): ShimOf<RavnModules[A], K> => {
+    const fn = function (this: RavnSelf, ...args: unknown[]) {
+      const mod = this[accessor]() as unknown as Record<string, (...a: unknown[]) => unknown>;
+      return mod[method](...args);
+    };
+    return fn as unknown as ShimOf<RavnModules[A], K>;
+  };
+}
+
+const authShim = shimFor("_authModule");
+const projectsShim = shimFor("_projectsModule");
+const projectsOverviewShim = shimFor("_projectsOverviewModule");
+const opencodeShim = shimFor("_opencodeModule");
+const projectSettingsShim = shimFor("_projectSettingsModule");
+const boardShim = shimFor("_boardModule");
+const boardViewShim = shimFor("_boardViewModule");
+const archiveShim = shimFor("_archiveModule");
+const batchShim = shimFor("_batchModule");
+const dragShim = shimFor("_dragModule");
+const acsShim = shimFor("_acsModule");
+const commentsShim = shimFor("_commentsModule");
+const artifactsShim = shimFor("_artifactsModule");
+const claimsShim = shimFor("_claimsModule");
+const relationsShim = shimFor("_relationsModule");
+const bootstrapShim = shimFor("_bootstrapModule");
+const detailShim = shimFor("_detailModule");
+const newTaskShim = shimFor("_newTaskModule");
+const taskEditShim = shimFor("_taskEditModule");
+const dashboardShim = shimFor("_dashboardModule");
+const sseShim = shimFor("_sseModule");
+
 
 export function ravnApp() {
   // Phase 3 dialog adoption (ticket 01M7P22NW890FZND6BTX0B4EN4): every dialog
@@ -528,36 +592,15 @@ export function ravnApp() {
       return m;
     },
 
-    /** The name to show as "acting as". A live session identity wins over the free-form
-     *  actor override; otherwise the (trimmed) actor name; otherwise "You". */
-    actingIdentityName(): string {
-      return this._authModule().actingIdentityName();
-    },
+    actingIdentityName: authShim("actingIdentityName"),
 
-    openAuthModal(tab?: "login" | "token"): void {
-      this._authModule().openAuthModal(tab);
-    },
+    openAuthModal: authShim("openAuthModal"),
 
-    /** Submit the Sign-in form: exchange credentials for a session token (stored as the
-     *  Bearer credential on every call), adopt the returned identity, and resume boot. */
-    doLogin(): Promise<void> {
-      return this._authModule().doLogin();
-    },
+    doLogin: authShim("doLogin"),
 
-    /** Sign out: revoke the session server-side, drop the Bearer credential + identity
-     *  cache, and reload so the (now unscoped) lists are authoritative again. Best-effort
-     *  revoke — a network failure to DELETE still clears local state. */
-    logout(): Promise<void> {
-      return this._authModule().logout();
-    },
+    logout: authShim("logout"),
 
-    /** Inspect the presenting bearer via GET /auth/session to learn WHO is acting. Fire-
-     *  and-forget at boot: a non-session bearer (shared/operator token, or an off-mode
-     *  server with no auth route) legitimately returns no identity — that's NOT an error,
-     *  so we just clear any stale cached identity in that case without touching the token. */
-    refreshSessionIdentity(): Promise<void> {
-      return this._authModule().refreshSessionIdentity();
-    },
+    refreshSessionIdentity: authShim("refreshSessionIdentity"),
 
     /** Board-scope change: persist, then reload the board (scope and the archived view
      *  are separate data sources, so drop archived mode if it was on). */
@@ -583,18 +626,11 @@ export function ravnApp() {
       void this.loadProjects(false);
     },
 
-    /** Single close path for the auth modal (× / Cancel / backdrop / save / clear / Esc). */
-    closeAuthModal(): void {
-      this._authModule().closeAuthModal();
-    },
+    closeAuthModal: authShim("closeAuthModal"),
 
-    saveAuthToken(): void {
-      this._authModule().saveAuthToken();
-    },
+    saveAuthToken: authShim("saveAuthToken"),
 
-    clearAuthToken(): void {
-      this._authModule().clearAuthToken();
-    },
+    clearAuthToken: authShim("clearAuthToken"),
 
     // -------------------------------------------------------------- focus session
     /** Start a focus session for a dialog surface by root element id (WCAG 2.4.3).
@@ -750,10 +786,7 @@ export function ravnApp() {
       return p;
     },
 
-    /** Menu option label with live task counts — owned by modules/projects.ts. */
-    projectOptionLabel(p: ProjectWithCounts): string {
-      return this._projectsModule().projectOptionLabel(p);
-    },
+    projectOptionLabel: projectsShim("projectOptionLabel"),
 
     // -------------------------------------------------- projects dropdown (custom)
     // The header's Projects control is a custom dropdown — trigger button plus an
@@ -771,11 +804,7 @@ export function ravnApp() {
      *  capture-phase outside-click handler it manages is module-internal state. */
     _projectMenu: null as MenuController | null,
 
-    /** Trigger label: the selected project's option label, or the placeholder —
-     *  owned by modules/projects.ts (Phase 2 batch A). */
-    projectSelectLabel(): string {
-      return this._projectsModule().projectSelectLabel();
-    },
+    projectSelectLabel: projectsShim("projectSelectLabel"),
 
     toggleProjectMenu(): void {
       if (this.projectMenuOpen) this.closeProjectMenu();
@@ -1031,19 +1060,9 @@ export function ravnApp() {
     newProject: { name: "", description: "" },
     projectBusy: false,
 
-    /** "+ New project…" menu item: closes the dropdown and opens the existing
-     *  form bar below the header, focusing the name field. The `newProject`
-     *  draft is deliberately NOT reset here — a dismissed/cancelled form must
-     *  keep its typed input (no phantom creation on submit, no loss on return);
-     *  the draft clears only on successful create. Behavior owned by modules/projects.ts. */
-    openNewProject(): void {
-      this._projectsModule().openNewProject();
-    },
+    openNewProject: projectsShim("openNewProject"),
 
-    /** Submit the new-project form — behavior owned by modules/projects.ts (Phase 2 batch A). */
-    createProject(): Promise<void> {
-      return this._projectsModule().createProject();
-    },
+    createProject: projectsShim("createProject"),
 
     // ------------------------------------------------------------ opencode options
     openCodeOptions: null as OpenCodeOptionsResponse | null,
@@ -1074,21 +1093,13 @@ export function ravnApp() {
       return this._opencode;
     },
 
-    availableOpenCodeAgents(): OpenCodeAgentOption[] {
-      return this._opencodeModule().availableOpenCodeAgents();
-    },
+    availableOpenCodeAgents: opencodeShim("availableOpenCodeAgents"),
 
-    availableOpenCodeModels(): OpenCodeModelOption[] {
-      return this._opencodeModule().availableOpenCodeModels();
-    },
+    availableOpenCodeModels: opencodeShim("availableOpenCodeModels"),
 
-    availableOpenCodeVariantsFor(modelRef?: string): string[] {
-      return this._opencodeModule().availableOpenCodeVariantsFor(modelRef);
-    },
+    availableOpenCodeVariantsFor: opencodeShim("availableOpenCodeVariantsFor"),
 
-    async fetchOpenCodeOptions(projectId?: string, force = false): Promise<OpenCodeOptionsResponse | null> {
-      return await this._opencodeModule().fetchOpenCodeOptions(projectId, force);
-    },
+    fetchOpenCodeOptions: opencodeShim("fetchOpenCodeOptions"),
 
     // ------------------------------------------------------------ project settings
     showProjectSettings: false,
@@ -1175,69 +1186,37 @@ export function ravnApp() {
       return this._projectSettings;
     },
 
-    openProjectSettings(): Promise<void> {
-      return this._projectSettingsModule().openProjectSettings();
-    },
+    openProjectSettings: projectSettingsShim("openProjectSettings"),
 
-    closeProjectSettings(): void {
-      this._projectSettingsModule().closeProjectSettings();
-    },
+    closeProjectSettings: projectSettingsShim("closeProjectSettings"),
 
-    projectSettingsDirty(): boolean {
-      return this._projectSettingsModule().projectSettingsDirty();
-    },
+    projectSettingsDirty: projectSettingsShim("projectSettingsDirty"),
 
-    requestCloseProjectSettings(): void {
-      this._projectSettingsModule().requestCloseProjectSettings();
-    },
+    requestCloseProjectSettings: projectSettingsShim("requestCloseProjectSettings"),
 
-    openArchiveConfirm(): void {
-      this._projectSettingsModule().openArchiveConfirm();
-    },
+    openArchiveConfirm: projectSettingsShim("openArchiveConfirm"),
 
-    cancelArchiveConfirm(): void {
-      this._projectSettingsModule().cancelArchiveConfirm();
-    },
+    cancelArchiveConfirm: projectSettingsShim("cancelArchiveConfirm"),
 
-    isArchiveInputValid(): boolean {
-      return this._projectSettingsModule().isArchiveInputValid();
-    },
+    isArchiveInputValid: projectSettingsShim("isArchiveInputValid"),
 
-    async archiveProject(): Promise<void> {
-      await this._projectSettingsModule().archiveProject();
-    },
+    archiveProject: projectSettingsShim("archiveProject"),
 
-    async restoreProject(projectId: string): Promise<void> {
-      await this._projectSettingsModule().restoreProject(projectId);
-    },
+    restoreProject: projectSettingsShim("restoreProject"),
 
-    async saveProjectSettings(): Promise<void> {
-      await this._projectSettingsModule().saveProjectSettings();
-    },
+    saveProjectSettings: projectSettingsShim("saveProjectSettings"),
 
-    canManageMembers(): boolean {
-      return this._projectSettingsModule().canManageMembers();
-    },
+    canManageMembers: projectSettingsShim("canManageMembers"),
 
-    isOwnerMember(username: string): boolean {
-      return this._projectSettingsModule().isOwnerMember(username);
-    },
+    isOwnerMember: projectSettingsShim("isOwnerMember"),
 
-    loadMembers(): Promise<void> {
-      return this._projectSettingsModule().loadMembers();
-    },
+    loadMembers: projectSettingsShim("loadMembers"),
 
-    async addMember(): Promise<void> {
-      await this._projectSettingsModule().addMember();
-    },
+    addMember: projectSettingsShim("addMember"),
 
-    async changeMemberRole(username: string): Promise<void> {
-      await this._projectSettingsModule().changeMemberRole(username);
-    },
+    changeMemberRole: projectSettingsShim("changeMemberRole"),
 
-    async removeMember(username: string): Promise<void> {
-      await this._projectSettingsModule().removeMember(username);
-    },
+    removeMember: projectSettingsShim("removeMember"),
 
     // ------------------------------------------------------------------- board
     selectedProjectId: safeStorage.getItem(LS_PROJECT) ?? "",
@@ -1409,41 +1388,23 @@ export function ravnApp() {
 
     // -- board core behavior — owned by modules/board.ts (Phase 2 batch B) ----
     /** Blocked-state cache + subtask meta (project-scoped, fail-closed). */
-    isBlocked(id: string): boolean {
-      return this._boardModule().isBlocked(id);
-    },
+    isBlocked: boardShim("isBlocked"),
 
-    syncBlockedFromBoard(b: Board): void {
-      this._boardModule().syncBlockedFromBoard(b);
-    },
+    syncBlockedFromBoard: boardShim("syncBlockedFromBoard"),
 
-    resetBlockedCache(projectId: string): void {
-      this._boardModule().resetBlockedCache(projectId);
-    },
+    resetBlockedCache: boardShim("resetBlockedCache"),
 
-    taskBlockers(task: TaskSummary): BlockerRef[] {
-      return this._boardModule().taskBlockers(task);
-    },
+    taskBlockers: boardShim("taskBlockers"),
 
-    blockerTooltipText(task: TaskSummary): string {
-      return this._boardModule().blockerTooltipText(task);
-    },
+    blockerTooltipText: boardShim("blockerTooltipText"),
 
-    toggleBlockerPopover(taskId: string): void {
-      this._boardModule().toggleBlockerPopover(taskId);
-    },
+    toggleBlockerPopover: boardShim("toggleBlockerPopover"),
 
-    subtaskTotal(task: TaskSummary): number {
-      return this._boardModule().subtaskTotal(task);
-    },
+    subtaskTotal: boardShim("subtaskTotal"),
 
-    subtaskDone(task: TaskSummary): number {
-      return this._boardModule().subtaskDone(task);
-    },
+    subtaskDone: boardShim("subtaskDone"),
 
-    subtaskProgressPercent(task: TaskSummary): number {
-      return this._boardModule().subtaskProgressPercent(task);
-    },
+    subtaskProgressPercent: boardShim("subtaskProgressPercent"),
 
     // ------------------------------------------------------ client-side sorting
     /** Purely cosmetic ordering inside each column; the server order is never
@@ -1456,40 +1417,24 @@ export function ravnApp() {
      *  sort choice (like actor name) so reloads keep the user's preference. */
     hoistParents: readStoredHoistParents(),
 
-    toggleHoistParents(): void {
-      this._boardModule().toggleHoistParents();
-    },
+    toggleHoistParents: boardShim("toggleHoistParents"),
 
-    setSort(): void {
-      this._boardModule().setSort();
-    },
+    setSort: boardShim("setSort"),
 
-    toggleSortDir(): void {
-      this._boardModule().toggleSortDir();
-    },
+    toggleSortDir: boardShim("toggleSortDir"),
 
-    clearSort(): void {
-      this._boardModule().clearSort();
-    },
+    clearSort: boardShim("clearSort"),
 
-    saveSort(): void {
-      this._boardModule().saveSort();
-    },
+    saveSort: boardShim("saveSort"),
 
-    activeSortLabel(): string {
-      return this._boardModule().activeSortLabel();
-    },
+    activeSortLabel: boardShim("activeSortLabel"),
 
     // ----------------------------------------------------------- card density
     cardDensity: readStoredCardDensity(),
 
-    setCardDensity(mode: CardDensity): void {
-      this._boardModule().setCardDensity(mode);
-    },
+    setCardDensity: boardShim("setCardDensity"),
 
-    toggleCardDensity(): void {
-      this._boardModule().toggleCardDensity();
-    },
+    toggleCardDensity: boardShim("toggleCardDensity"),
 
     // ---------------------------------------------------------- archive mgmt
     // Board-level archive support (task 01M5XSNN2KA876TR0QGE79YFPT): single-task
@@ -1556,39 +1501,20 @@ export function ravnApp() {
       return m;
     },
 
-    /** True when the columns should render the ARCHIVED data source — see module. */
-    archivedColumns(): Record<Status, TaskSummary[]> | null {
-      return this._archiveModule().archivedColumns();
-    },
+    archivedColumns: archiveShim("archivedColumns"),
 
-    /** Toggle the "Show archived" board view — see modules/archive.ts. */
-    async toggleShowArchived(): Promise<void> {
-      await this._archiveModule().toggleShowArchived();
-    },
+    toggleShowArchived: archiveShim("toggleShowArchived"),
 
-    /** Re-fetch the archived view after a mutation — see module. */
-    async refreshArchivedView(): Promise<void> {
-      await this._archiveModule().refreshArchivedView();
-    },
+    refreshArchivedView: archiveShim("refreshArchivedView"),
 
-    /** AC1: archive/unarchive ONE task (optimistic + Undo) — see module. */
-    async setTaskArchived(taskId: string, archived: boolean): Promise<void> {
-      await this._archiveModule().setTaskArchived(taskId, archived);
-    },
+    setTaskArchived: archiveShim("setTaskArchived"),
 
     // ------------------------------------------------- "Archive all Done" (bulk)
-    openArchiveAllDoneConfirm(): void {
-      this._archiveModule().openArchiveAllDoneConfirm();
-    },
+    openArchiveAllDoneConfirm: archiveShim("openArchiveAllDoneConfirm"),
 
-    cancelArchiveAllDoneConfirm(): void {
-      this._archiveModule().cancelArchiveAllDoneConfirm();
-    },
+    cancelArchiveAllDoneConfirm: archiveShim("cancelArchiveAllDoneConfirm"),
 
-    /** AC2: sequentially archive EVERY done task — see modules/archive.ts. */
-    async confirmArchiveAllDone(): Promise<void> {
-      await this._archiveModule().confirmArchiveAllDone();
-    },
+    confirmArchiveAllDone: archiveShim("confirmArchiveAllDone"),
 
     // ---------------------------------------------------- done column pagination
     doneLimit: DEFAULT_DONE_LIMIT,
@@ -1664,65 +1590,35 @@ export function ravnApp() {
       return m;
     },
 
-    isTaskSelected(id: string): boolean {
-      return this._batchModule().isTaskSelected(id);
-    },
+    isTaskSelected: batchShim("isTaskSelected"),
 
-    selectedCount(): number {
-      return this._batchModule().selectedCount();
-    },
+    selectedCount: batchShim("selectedCount"),
 
-    toggleSelectTask(id: string): void {
-      this._batchModule().toggleSelectTask(id);
-    },
+    toggleSelectTask: batchShim("toggleSelectTask"),
 
-    rangeSelectInColumn(id: string): void {
-      this._batchModule().rangeSelectInColumn(id);
-    },
+    rangeSelectInColumn: batchShim("rangeSelectInColumn"),
 
-    selectAllVisible(): void {
-      this._batchModule().selectAllVisible();
-    },
+    selectAllVisible: batchShim("selectAllVisible"),
 
-    clearSelection(): void {
-      this._batchModule().clearSelection();
-    },
+    clearSelection: batchShim("clearSelection"),
 
-    _closeBatchMenus(except?: "move" | "priority" | "assign"): void {
-      this._batchModule().closeBatchMenus(except);
-    },
+    _closeBatchMenus: batchShim("closeBatchMenus"),
 
-    toggleBatchMoveMenu(): void {
-      this._batchModule().toggleBatchMoveMenu();
-    },
+    toggleBatchMoveMenu: batchShim("toggleBatchMoveMenu"),
 
-    toggleBatchPriorityMenu(): void {
-      this._batchModule().toggleBatchPriorityMenu();
-    },
+    toggleBatchPriorityMenu: batchShim("toggleBatchPriorityMenu"),
 
-    toggleBatchAssignMenu(): void {
-      this._batchModule().toggleBatchAssignMenu();
-    },
+    toggleBatchAssignMenu: batchShim("toggleBatchAssignMenu"),
 
-    batchAssigneeOptions(): string[] {
-      return this._batchModule().batchAssigneeOptions();
-    },
+    batchAssigneeOptions: batchShim("batchAssigneeOptions"),
 
-    async batchMoveTo(status: Status): Promise<void> {
-      await this._batchModule().batchMoveTo(status);
-    },
+    batchMoveTo: batchShim("batchMoveTo"),
 
-    async batchSetPriority(priority: number): Promise<void> {
-      await this._batchModule().batchSetPriority(priority);
-    },
+    batchSetPriority: batchShim("batchSetPriority"),
 
-    async batchAssignOwner(name: string | null): Promise<void> {
-      await this._batchModule().batchAssignOwner(name);
-    },
+    batchAssignOwner: batchShim("batchAssignOwner"),
 
-    async batchArchiveSelected(): Promise<void> {
-      await this._batchModule().batchArchiveSelected();
-    },
+    batchArchiveSelected: batchShim("batchArchiveSelected"),
 
     // ------------------------------------------------------------------ filters
     filterStatus: "" as "" | Status,
@@ -1749,31 +1645,17 @@ export function ravnApp() {
     // the debounced GET /tasks?search= contributes its task ids to the filtered
     // set; the debounce and sequence guards are module-internal.
 
-    /** (Re)arm the description/notes search — see modules/board.ts. */
-    scheduleFullTextSearch(): void {
-      this._boardModule().scheduleFullTextSearch();
-    },
+    scheduleFullTextSearch: boardShim("scheduleFullTextSearch"),
 
-    async runFullTextSearch(): Promise<void> {
-      await this._boardModule().runFullTextSearch();
-    },
+    runFullTextSearch: boardShim("runFullTextSearch"),
 
-    /** AC2's match-source indicator — see modules/board.ts. */
-    isDescriptionNotesMatch(task: TaskSummary): boolean {
-      return this._boardModule().isDescriptionNotesMatch(task);
-    },
+    isDescriptionNotesMatch: boardShim("isDescriptionNotesMatch"),
 
-    availableAssignees(): string[] {
-      return this._boardModule().availableAssignees();
-    },
+    availableAssignees: boardShim("availableAssignees"),
 
-    hasActiveFilters(): boolean {
-      return this._boardModule().hasActiveFilters();
-    },
+    hasActiveFilters: boardShim("hasActiveFilters"),
 
-    clearFilters(): void {
-      this._boardModule().clearFilters();
-    },
+    clearFilters: boardShim("clearFilters"),
 
     clearFilterStatus(): void {
       this.filterStatus = "";
@@ -1819,37 +1701,21 @@ export function ravnApp() {
     // -- stalled alert + attention badge — owned by modules/board-view.ts ----
     /** Number of `doing` tasks that are abandoned/stalled-expired (live, pre-
      *  filter) — see modules/board-view.ts. */
-    stalledExpiredCount(): number {
-      return this._boardViewModule().stalledExpiredCount();
-    },
+    stalledExpiredCount: boardViewShim("stalledExpiredCount"),
 
-    /** Accessible label for the toolbar alert pill — see modules/board-view.ts. */
-    stalledAlertLabel(): string {
-      return this._boardViewModule().stalledAlertLabel();
-    },
+    stalledAlertLabel: boardViewShim("stalledAlertLabel"),
 
-    /** Invert the Expired/stalled filter and sync the URL immediately. */
-    toggleStalledFilter(): void {
-      this._boardViewModule().toggleStalledFilter();
-    },
+    toggleStalledFilter: boardViewShim("toggleStalledFilter"),
 
-    /** High-signal comment badge for a card — see modules/board-view.ts. */
-    attentionBadgeKind(task: TaskSummary): "question" | "handoff" | null {
-      return this._boardViewModule().attentionBadgeKind(task);
-    },
+    attentionBadgeKind: boardViewShim("attentionBadgeKind"),
 
     // -------------------------------------------------------- URL query sync
     // Owned by modules/board-view.ts (Phase 2 batch B): the URL-sync timer and
     // the restore-flag are module-internal; the root keeps the shims.
 
-    /** Query string for the current board state — see modules/board-view.ts. */
-    buildBoardQueryString(): string {
-      return this._boardViewModule().buildBoardQueryString();
-    },
+    buildBoardQueryString: boardViewShim("buildBoardQueryString"),
 
-    boardUrl(): string {
-      return this._boardViewModule().boardUrl();
-    },
+    boardUrl: boardViewShim("boardUrl"),
 
     syncUrlState(immediate = false): void {
       if (
@@ -1864,52 +1730,29 @@ export function ravnApp() {
       this._boardViewModule().syncUrlState(immediate);
     },
 
-    applyQueryParams(params: BoardQueryParams, isPopState = false): void {
-      this._boardViewModule().applyQueryParams(params, isPopState);
-    },
+    applyQueryParams: boardViewShim("applyQueryParams"),
 
-    initFromUrl(): void {
-      this._boardViewModule().initFromUrl();
-    },
+    initFromUrl: boardViewShim("initFromUrl"),
 
-    listTasksParams(): ListTasksParams {
-      return this._boardViewModule().listTasksParams();
-    },
+    listTasksParams: boardViewShim("listTasksParams"),
 
     // -- counts + columns — owned by modules/board-view.ts (Phase 2 batch B) --
     /** Per-status OPEN counts for the header pill (pre-filter). */
-    statusCounts(): Record<Status, number> {
-      return this._boardViewModule().statusCounts();
-    },
+    statusCounts: boardViewShim("statusCounts"),
 
-    visibleTaskCount(): number {
-      return this._boardViewModule().visibleTaskCount();
-    },
+    visibleTaskCount: boardViewShim("visibleTaskCount"),
 
-    totalTaskCount(): number {
-      return this._boardViewModule().totalTaskCount();
-    },
+    totalTaskCount: boardViewShim("totalTaskCount"),
 
-    hiddenTaskCount(): number {
-      return this._boardViewModule().hiddenTaskCount();
-    },
+    hiddenTaskCount: boardViewShim("hiddenTaskCount"),
 
-    showFilteredEmptyState(): boolean {
-      return this._boardViewModule().showFilteredEmptyState();
-    },
+    showFilteredEmptyState: boardViewShim("showFilteredEmptyState"),
 
-    colDotClass(status: Status): string {
-      return this._boardViewModule().colDotClass(status);
-    },
+    colDotClass: boardViewShim("colDotClass"),
 
-    colCountPillClass(status: Status): string {
-      return this._boardViewModule().colCountPillClass(status);
-    },
+    colCountPillClass: boardViewShim("colCountPillClass"),
 
-    /** Rendered board columns (filters → sort → Done cap) — see module. */
-    columns(): ColumnView[] {
-      return this._boardViewModule().columns();
-    },
+    columns: boardViewShim("columns"),
 
     selectProject(): void {
       try {
@@ -1984,16 +1827,9 @@ export function ravnApp() {
       this.updateDocumentTitle();
     },
 
-    /** Board fetch lifecycle (sequence guard, per-actor scoping, 401/403
-     *  handling) — owned by modules/board-view.ts (Phase 2 batch B). */
-    async loadBoard(silent = false): Promise<void> {
-      await this._boardViewModule().loadBoard(silent);
-    },
+    loadBoard: boardViewShim("loadBoard"),
 
-    /** Derive blocked state from a board snapshot — see modules/board.ts. */
-    async refreshBlockedSet(b: Board, isStillCurrent?: () => boolean): Promise<void> {
-      await this._boardModule().refreshBlockedSet(b, isStillCurrent);
-    },
+    refreshBlockedSet: boardShim("refreshBlockedSet"),
 
     // ------------------------------------------------------------ realtime SSE
     sseStatus: "disconnected" as SseConnectionStatus,
@@ -2082,21 +1918,13 @@ export function ravnApp() {
       return this._projectsOverview;
     },
 
-    loadProjectsOverview(silent = false): Promise<void> {
-      return this._projectsOverviewModule().loadOverview(silent);
-    },
+    loadProjectsOverview: projectsOverviewShim("loadOverview"),
 
-    setOverviewArchived(archived: boolean): Promise<void> {
-      return this._projectsOverviewModule().setArchived(archived);
-    },
+    setOverviewArchived: projectsOverviewShim("setArchived"),
 
-    toggleOverviewArchived(): Promise<void> {
-      return this._projectsOverviewModule().toggleArchived();
-    },
+    toggleOverviewArchived: projectsOverviewShim("toggleArchived"),
 
-    filteredOverviewProjects(): ProjectOverviewRow[] {
-      return this._projectsOverviewModule().filteredProjects();
-    },
+    filteredOverviewProjects: projectsOverviewShim("filteredProjects"),
 
     overviewCompletionStats(row: ProjectOverviewRow): ProjectCompletionStats {
       return projectCompletionStats(row);
@@ -2292,29 +2120,17 @@ export function ravnApp() {
       else this.openDashboard();
     },
 
-    async loadDashboardReport(silent = false): Promise<void> {
-      await this._dashboardModule().loadReport(silent);
-    },
+    loadDashboardReport: dashboardShim("loadReport"),
 
-    async loadDashboardHistory(silent = false): Promise<void> {
-      await this._dashboardModule().loadHistory(silent);
-    },
+    loadDashboardHistory: dashboardShim("loadHistory"),
 
-    async setDashboardHistoryBucket(bucket: ReportHistoryBucket): Promise<void> {
-      await this._dashboardModule().setHistoryBucket(bucket);
-    },
+    setDashboardHistoryBucket: dashboardShim("setHistoryBucket"),
 
-    async setDashboardHistoryDays(days: ReportHistoryDays): Promise<void> {
-      await this._dashboardModule().setHistoryDays(days);
-    },
+    setDashboardHistoryDays: dashboardShim("setHistoryDays"),
 
-    dashboardKpiSummary(): KpiSummary {
-      return this._dashboardModule().kpiSummary();
-    },
+    dashboardKpiSummary: dashboardShim("kpiSummary"),
 
-    isDashboardHistoryEmpty(): boolean {
-      return this._dashboardModule().isHistoryEmpty();
-    },
+    isDashboardHistoryEmpty: dashboardShim("isHistoryEmpty"),
 
     dashboardThroughputSummary(): ThroughputSummary {
       return this._dashboardModule().throughputModel().summary;
@@ -2324,21 +2140,13 @@ export function ravnApp() {
       return this._dashboardModule().cumulativeModel().summary;
     },
 
-    dashboardThroughputSvgInner(): string {
-      return this._dashboardModule().throughputSvgInner();
-    },
+    dashboardThroughputSvgInner: dashboardShim("throughputSvgInner"),
 
-    dashboardCumulativeSvgInner(): string {
-      return this._dashboardModule().cumulativeSvgInner();
-    },
+    dashboardCumulativeSvgInner: dashboardShim("cumulativeSvgInner"),
 
-    dashboardThroughputAriaLabel(): string {
-      return this._dashboardModule().throughputAriaLabel();
-    },
+    dashboardThroughputAriaLabel: dashboardShim("throughputAriaLabel"),
 
-    dashboardCumulativeAriaLabel(): string {
-      return this._dashboardModule().cumulativeAriaLabel();
-    },
+    dashboardCumulativeAriaLabel: dashboardShim("cumulativeAriaLabel"),
 
     dashboardProjectName(): string {
       return (
@@ -2349,52 +2157,30 @@ export function ravnApp() {
       );
     },
 
-    dashboardTotalTasks(): number {
-      return this._dashboardModule().totalTasks();
-    },
+    dashboardTotalTasks: dashboardShim("totalTasks"),
 
-    isDashboardEmpty(): boolean {
-      return this._dashboardModule().isEmpty();
-    },
+    isDashboardEmpty: dashboardShim("isEmpty"),
 
-    dashboardStatusEntries(): StatusSummaryEntry[] {
-      return this._dashboardModule().statusEntries();
-    },
+    dashboardStatusEntries: dashboardShim("statusEntries"),
 
-    dashboardPriorityEntries(): PriorityBreakdownEntry[] {
-      return this._dashboardModule().priorityEntries();
-    },
+    dashboardPriorityEntries: dashboardShim("priorityEntries"),
 
-    dashboardWorkloadEntries(): WorkloadEntry[] {
-      return this._dashboardModule().workloadEntries();
-    },
+    dashboardWorkloadEntries: dashboardShim("workloadEntries"),
 
-    dashboardClaimRemaining(claim: ActiveClaim): string {
-      return this._dashboardModule().activeClaimRemaining(claim);
-    },
+    dashboardClaimRemaining: dashboardShim("activeClaimRemaining"),
 
     formatIdleMinutes,
     timeOfDay,
 
-    connectSse(): void {
-      this._sseModule().connectSse();
-    },
+    connectSse: sseShim("connectSse"),
 
-    disconnectSse(resetBackoff = true): void {
-      this._sseModule().disconnectSse(resetBackoff);
-    },
+    disconnectSse: sseShim("disconnectSse"),
 
-    pollingChanged(): void {
-      this._sseModule().pollingChanged();
-    },
+    pollingChanged: sseShim("pollingChanged"),
 
-    sseStatusWord(): string {
-      return this._sseModule().sseStatusWord();
-    },
+    sseStatusWord: sseShim("sseStatusWord"),
 
-    startPolling(): void {
-      this._sseModule().startPolling();
-    },
+    startPolling: sseShim("startPolling"),
 
     // ---------------------------------------------------------------- new task
     showNewTask: false,
@@ -2453,38 +2239,21 @@ export function ravnApp() {
       return this._newTask;
     },
 
-    openNewSubtask(parentTask: { id: string } | null | undefined): void {
-      this._newTaskModule().openNewSubtask(parentTask);
-    },
+    openNewSubtask: newTaskShim("openNewSubtask"),
 
-    openNewTask(status: Status = "todo"): void {
-      this._newTaskModule().openNewTask(status);
-    },
+    openNewTask: newTaskShim("openNewTask"),
 
-    closeNewTask(): void {
-      this._newTaskModule().closeNewTask();
-    },
+    closeNewTask: newTaskShim("closeNewTask"),
 
-    newTaskDirty(): boolean {
-      return this._newTaskModule().newTaskDirty();
-    },
+    newTaskDirty: newTaskShim("newTaskDirty"),
 
-    requestCloseNewTask(): void {
-      this._newTaskModule().requestCloseNewTask();
-    },
+    requestCloseNewTask: newTaskShim("requestCloseNewTask"),
 
-    cancelNewTaskConfirm(): void {
-      this._newTaskModule().cancelNewTaskConfirm();
-    },
+    cancelNewTaskConfirm: newTaskShim("cancelNewTaskConfirm"),
 
-    clearDuplicates(): void {
-      this._newTaskModule().clearDuplicates();
-    },
+    clearDuplicates: newTaskShim("clearDuplicates"),
 
-    /** Create flow — behavior owned by modules/new-task.ts (Phase 2 batch B). */
-    async createTask(): Promise<void> {
-      return await this._newTaskModule().createTask();
-    },
+    createTask: newTaskShim("createTask"),
 
     // ------------------------------------------------------------ task detail
     detailOpen: false,
@@ -2634,20 +2403,11 @@ export function ravnApp() {
       return this._detail;
     },
 
-    /** Open/close lifecycle — behavior owned by modules/detail.ts (Phase 2 batch D). */
-    async openTask(id: string): Promise<void> {
-      return await this._detailModule().openTask(id);
-    },
+    openTask: detailShim("openTask"),
 
-    /** Detail-close entry point for the backdrop, × buttons and Escape —
-     *  behavior owned by modules/detail.ts (Phase 2 batch D). */
-    requestCloseDetail(): void {
-      this._detailModule().requestCloseDetail();
-    },
+    requestCloseDetail: detailShim("requestCloseDetail"),
 
-    closeDetail(syncHistory = true): void {
-      this._detailModule().closeDetail(syncHistory);
-    },
+    closeDetail: detailShim("closeDetail"),
 
     /** Switch the open task's detail to the FULL-PAGE view — behavior owned by
      *  modules/detail.ts (Phase 2 batch D). */
@@ -2855,10 +2615,7 @@ export function ravnApp() {
       }
     },
 
-    /** Deep link on first load: /tasks/<id> — behavior owned by modules/detail.ts (Phase 2 batch D). */
-    async openDeepLinkedTask(id: string): Promise<void> {
-      return await this._detailModule().openDeepLinkedTask(id);
-    },
+    openDeepLinkedTask: detailShim("openDeepLinkedTask"),
 
     // ---------------------------------------------------------------- opencode
     startingOpenCode: false,
@@ -2875,53 +2632,27 @@ export function ravnApp() {
       variant: "",
     },
 
-    /** OpenCode start panel — behavior owned by modules/detail.ts (Phase 2 batch D). */
-    initTaskOpenCodeConfig(): void {
-      this._detailModule().initTaskOpenCodeConfig();
-    },
+    initTaskOpenCodeConfig: detailShim("initTaskOpenCodeConfig"),
 
-    toggleOpenCodeConfig(): void {
-      this._detailModule().toggleOpenCodeConfig();
-    },
+    toggleOpenCodeConfig: detailShim("toggleOpenCodeConfig"),
 
-    taskOpenCodeDirty(): boolean {
-      return this._detailModule().taskOpenCodeDirty();
-    },
+    taskOpenCodeDirty: detailShim("taskOpenCodeDirty"),
 
-    activeOpenCodeSession(d?: TaskDetail | null): StartOpenCodeResponse | null {
-      return this._detailModule().activeOpenCodeSession(d);
-    },
+    activeOpenCodeSession: detailShim("activeOpenCodeSession"),
 
-    async startTaskInOpenCode(customInput?: StartOpenCodeInput): Promise<void> {
-      return await this._detailModule().startTaskInOpenCode(customInput);
-    },
+    startTaskInOpenCode: detailShim("startTaskInOpenCode"),
 
     // ------------------------------------------------------------------ copy id
     /** Copy the FULL task ID to the clipboard — behavior owned by modules/detail.ts (Phase 2 batch D). */
-    async copyTaskId(id: string): Promise<void> {
-      return await this._detailModule().copyTaskId(id);
-    },
+    copyTaskId: detailShim("copyTaskId"),
 
-    /** Copy an artifact ref (file path or URL) to clipboard with brief visual confirmation.
-     *  Behavior owned by modules/artifacts.ts. */
-    async copyArtifactRef(ref: string, id?: string): Promise<void> {
-      return await this._artifactsModule().copyArtifactRef(ref, id);
-    },
+    copyArtifactRef: artifactsShim("copyArtifactRef"),
 
-    /** Fetch GET /tasks/{id} and apply it — behavior owned by modules/detail.ts (Phase 2 batch D). */
-    async refreshDetail(silent = false, idToFetch?: string): Promise<boolean> {
-      return await this._detailModule().refreshDetail(silent, idToFetch);
-    },
+    refreshDetail: detailShim("refreshDetail"),
 
-    /** Re-fetch the currently open task (drawer Retry button) — behavior owned by
-     *  modules/detail.ts (Phase 2 batch D). */
-    async retryDetailLoad(): Promise<void> {
-      return await this._detailModule().retryDetailLoad();
-    },
+    retryDetailLoad: detailShim("retryDetailLoad"),
 
-    applyDetail(t: TaskDetail): void {
-      this._detailModule().applyDetail(t);
-    },
+    applyDetail: detailShim("applyDetail"),
 
     // ------------------------------------------------------------ quick metadata (priority & due)
     priorityPopoverOpen: false,
@@ -2930,48 +2661,28 @@ export function ravnApp() {
     dueInputVal: "",
     dueBusy: false,
 
-    togglePriorityPopover(): void {
-      this._taskEditModule().togglePriorityPopover();
-    },
+    togglePriorityPopover: taskEditShim("togglePriorityPopover"),
 
-    toggleDuePopover(): void {
-      this._taskEditModule().toggleDuePopover();
-    },
+    toggleDuePopover: taskEditShim("toggleDuePopover"),
 
-    /** Priority/due/assignee update flows — behavior owned by modules/task-edit.ts (Phase 2 batch B). */
-    async updatePriority(priority: number): Promise<void> {
-      return await this._taskEditModule().updatePriority(priority);
-    },
+    updatePriority: taskEditShim("updatePriority"),
 
-    async saveDueDate(): Promise<void> {
-      return await this._taskEditModule().saveDueDate();
-    },
+    saveDueDate: taskEditShim("saveDueDate"),
 
-    async clearDueDate(): Promise<void> {
-      return await this._taskEditModule().clearDueDate();
-    },
+    clearDueDate: taskEditShim("clearDueDate"),
 
-    async updateDueDate(dueIso?: string | null): Promise<void> {
-      return await this._taskEditModule().updateDueDate(dueIso);
-    },
+    updateDueDate: taskEditShim("updateDueDate"),
 
     // ------------------------------------------------------------ assignee
     assigneeInputName: "",
     assigneeInputType: "human" as "human" | "agent",
     assigneeBusy: false,
 
-    /** Assignee flows — behavior owned by modules/task-edit.ts (Phase 2 batch B). */
-    async saveAssignee(): Promise<void> {
-      return await this._taskEditModule().saveAssignee();
-    },
+    saveAssignee: taskEditShim("saveAssignee"),
 
-    async clearAssignee(): Promise<void> {
-      return await this._taskEditModule().clearAssignee();
-    },
+    clearAssignee: taskEditShim("clearAssignee"),
 
-    async updateAssignee(name: string, type: "human" | "agent" = "human"): Promise<void> {
-      return await this._taskEditModule().updateAssignee(name, type);
-    },
+    updateAssignee: taskEditShim("updateAssignee"),
 
     // ------------------------------------------------------------ task edit
     editingTask: false,
@@ -3223,34 +2934,19 @@ export function ravnApp() {
       return this._relations;
     },
 
-    startEditing(): void {
-      this._taskEditModule().startEditing();
-    },
+    startEditing: taskEditShim("startEditing"),
 
-    cancelEditing(): void {
-      this._taskEditModule().cancelEditing();
-    },
+    cancelEditing: taskEditShim("cancelEditing"),
 
-    editDraftDirty(): boolean {
-      return this._taskEditModule().editDraftDirty();
-    },
+    editDraftDirty: taskEditShim("editDraftDirty"),
 
-    discardEditDraftIfConfirmed(): boolean {
-      return this._taskEditModule().discardEditDraftIfConfirmed();
-    },
+    discardEditDraftIfConfirmed: taskEditShim("discardEditDraftIfConfirmed"),
 
-    saveDescriptionDraft(): void {
-      this._taskEditModule().saveDescriptionDraft();
-    },
+    saveDescriptionDraft: taskEditShim("saveDescriptionDraft"),
 
-    clearDescriptionDraft(): void {
-      this._taskEditModule().clearDescriptionDraft();
-    },
+    clearDescriptionDraft: taskEditShim("clearDescriptionDraft"),
 
-    /** Save flow — behavior owned by modules/task-edit.ts (Phase 2 batch B). */
-    async saveTaskEdit(): Promise<void> {
-      return await this._taskEditModule().saveTaskEdit();
-    },
+    saveTaskEdit: taskEditShim("saveTaskEdit"),
 
     // -------------------------------------------------------- drag and drop
     draggedTaskId: null as string | null,
@@ -3307,30 +3003,17 @@ export function ravnApp() {
       return m;
     },
 
-    /** Template helper — behavior owned by modules/drag.ts (Phase 2 batch D). */
-    dragTargetLegal(status: Status): boolean {
-      return this._dragModule().dragTargetLegal(status);
-    },
+    dragTargetLegal: dragShim("dragTargetLegal"),
 
-    onDragStart(e: DragEvent, task: TaskSummary, fromStatus: Status): void {
-      this._dragModule().onDragStart(e, task, fromStatus);
-    },
+    onDragStart: dragShim("onDragStart"),
 
-    onDragEnd(): void {
-      this._dragModule().onDragEnd();
-    },
+    onDragEnd: dragShim("onDragEnd"),
 
-    onDragOver(e: DragEvent, status: Status): void {
-      this._dragModule().onDragOver(e, status);
-    },
+    onDragOver: dragShim("onDragOver"),
 
-    onDragLeave(e: DragEvent, status: Status): void {
-      this._dragModule().onDragLeave(e, status);
-    },
+    onDragLeave: dragShim("onDragLeave"),
 
-    async onDrop(e: DragEvent, targetStatus: Status): Promise<void> {
-      await this._dragModule().onDrop(e, targetStatus);
-    },
+    onDrop: dragShim("onDrop"),
 
     /** AC1: plain click → open the card's drawer (behavior unchanged).
      *  Ctrl/Cmd+Click toggles this card in the multi-selection (bar appears);
@@ -3374,66 +3057,35 @@ export function ravnApp() {
       active: false,
     } as SwipeState,
 
-    swiping(id: string): boolean {
-      return this._dragModule().swiping(id);
-    },
+    swiping: dragShim("swiping"),
 
-    swipeDirection(id: string): "right" | "left" {
-      return this._dragModule().swipeDirection(id);
-    },
+    swipeDirection: dragShim("swipeDirection"),
 
-    swipeTargetLabel(id: string): string {
-      return this._dragModule().swipeTargetLabel(id);
-    },
+    swipeTargetLabel: dragShim("swipeTargetLabel"),
 
-    onCardTouchStart(e: TouchEvent, task: TaskSummary): void {
-      this._dragModule().onCardTouchStart(e, task);
-    },
+    onCardTouchStart: dragShim("onCardTouchStart"),
 
-    onCardTouchMove(e: TouchEvent): void {
-      this._dragModule().onCardTouchMove(e);
-    },
+    onCardTouchMove: dragShim("onCardTouchMove"),
 
-    onCardTouchEnd(e: TouchEvent, task: TaskSummary): void {
-      this._dragModule().onCardTouchEnd(e, task);
-    },
+    onCardTouchEnd: dragShim("onCardTouchEnd"),
 
-    onCardTouchCancel(_e: TouchEvent): void {
-      this._dragModule().onCardTouchCancel(_e);
-    },
+    onCardTouchCancel: dragShim("onCardTouchCancel"),
 
-    toggleCardMenu(id: string): void {
-      this._dragModule().toggleCardMenu(id);
-    },
+    toggleCardMenu: dragShim("toggleCardMenu"),
 
-    async moveCardTo(id: string, status: Status): Promise<void> {
-      await this._dragModule().moveCardTo(id, status);
-    },
+    moveCardTo: dragShim("moveCardTo"),
 
-    /** Optimistically move a task to targetStatus, then persist with PATCH —
-     *  behavior owned by modules/drag.ts (Phase 2 batch D). The detail module's
-     *  operational bar reaches this through its deps.moveTaskStatus hook. */
-    async moveTaskStatus(taskId: string, targetStatus: Status, initialVersion?: number): Promise<void> {
-      await this._dragModule().moveTaskStatus(taskId, targetStatus, initialVersion);
-    },
+    moveTaskStatus: dragShim("moveTaskStatus"),
 
     // -------------------------------------------------------- operational bar
     statusMenuOpen: false,
     ownerPopoverOpen: false,
 
-    /** Operational-bar toggles + version-guarded status move — behavior owned
-     *  by modules/detail.ts (Phase 2 batch D). */
-    toggleStatusMenu(): void {
-      this._detailModule().toggleStatusMenu();
-    },
+    toggleStatusMenu: detailShim("toggleStatusMenu"),
 
-    toggleOwnerPopover(): void {
-      this._detailModule().toggleOwnerPopover();
-    },
+    toggleOwnerPopover: detailShim("toggleOwnerPopover"),
 
-    async moveStatus(status: Status): Promise<void> {
-      return await this._detailModule().moveStatus(status);
-    },
+    moveStatus: detailShim("moveStatus"),
 
     // ------------------------------------------------------------------- notes
     notesDraft: "",
@@ -3448,39 +3100,15 @@ export function ravnApp() {
      *  no prompt is on screen. */
     unsavedNotesAction: null as { kind: "close" } | { kind: "open"; taskId: string } | null,
 
-    /** Notes scratchpad + unsaved-notes confirm lifecycle — behavior owned by
-     *  modules/detail.ts (Phase 2 batch D; its confirm focus session is
-     *  closure-internal there, as is resetNotesDraft). */
-    saveNotesDraft(): void {
-      this._detailModule().saveNotesDraft();
-    },
+    saveNotesDraft: detailShim("saveNotesDraft"),
 
-    /** Show the unsaved-notes confirm and open its focus session. "Keep
-     *  editing" (least destructive) receives initial focus. */
-    promptUnsavedNotes(action: { kind: "close" } | { kind: "open"; taskId: string }): void {
-      this._detailModule().promptUnsavedNotes(action);
-    },
+    promptUnsavedNotes: detailShim("promptUnsavedNotes"),
 
-    /** "Keep editing" — dismiss the prompt, draft untouched. Focus returns to
-     *  whatever had focus inside the drawer when the prompt opened (stacked
-     *  session: only THIS layer is closed). */
-    cancelUnsavedNotes(): void {
-      this._detailModule().cancelUnsavedNotes();
-    },
+    cancelUnsavedNotes: detailShim("cancelUnsavedNotes"),
 
-    /** "Discard changes" — drop the draft, then run the deferred close/switch.
-     *  The confirm session is closed first; a drawer close afterwards restores
-     *  focus to the original board trigger (the switch path re-focuses the new
-     *  drawer content via openTask). */
-    async confirmUnsavedNotes(): Promise<void> {
-      return await this._detailModule().confirmUnsavedNotes();
-    },
+    confirmUnsavedNotes: detailShim("confirmUnsavedNotes"),
 
-    /** PUT /notes replaces the whole blob and carries NO version — a concurrent
-     *  write can still 409; then we refresh (keeping the user's draft) and say so. */
-    async saveNotes(): Promise<void> {
-      return await this._detailModule().saveNotes();
-    },
+    saveNotes: detailShim("saveNotes"),
 
     // -------------------------------------------------------- acceptance crits
     acBusySeq: 0,
@@ -3495,58 +3123,31 @@ export function ravnApp() {
 
     /** [moved → modules/acs.ts] Delegation shims — acceptance criteria: the
      *  bodies moved verbatim (only `this.` became deps accessors). */
-    async toggleAc(ac: AcRow, ev?: Event): Promise<void> {
-      return await this._acsModule().toggleAc(ac, ev);
-    },
+    toggleAc: acsShim("toggleAc"),
 
-    async addAc(): Promise<void> {
-      return await this._acsModule().addAc();
-    },
+    addAc: acsShim("addAc"),
 
-    async handleAcPaste(e: ClipboardEvent): Promise<void> {
-      return await this._acsModule().handleAcPaste(e);
-    },
+    handleAcPaste: acsShim("handleAcPaste"),
 
-    async moveAc(seq: number, direction: "up" | "down"): Promise<void> {
-      return await this._acsModule().moveAc(seq, direction);
-    },
+    moveAc: acsShim("moveAc"),
 
-    async dropAc(targetSeq: number): Promise<void> {
-      return await this._acsModule().dropAc(targetSeq);
-    },
+    dropAc: acsShim("dropAc"),
 
-    startEditingAc(ac: AcRow): void {
-      this._acsModule().startEditingAc(ac);
-    },
+    startEditingAc: acsShim("startEditingAc"),
 
-    cancelEditingAc(): void {
-      this._acsModule().cancelEditingAc();
-    },
+    cancelEditingAc: acsShim("cancelEditingAc"),
 
-    async saveAcEdit(seq: number): Promise<void> {
-      return await this._acsModule().saveAcEdit(seq);
-    },
+    saveAcEdit: acsShim("saveAcEdit"),
 
-    async deleteAc(seq: number): Promise<void> {
-      return await this._acsModule().deleteAc(seq);
-    },
+    deleteAc: acsShim("deleteAc"),
 
-    acDoneCount(): number {
-      return this._acsModule().acDoneCount();
-    },
+    acDoneCount: acsShim("acDoneCount"),
 
-    /** AC progress ring inner SVG (geometry + slot math in src/ac-math.ts). */
-    acRingInner(): string {
-      return this._acsModule().acRingInner();
-    },
+    acRingInner: acsShim("acRingInner"),
 
-    acProgressLabel(): string {
-      return this._acsModule().acProgressLabel();
-    },
+    acProgressLabel: acsShim("acProgressLabel"),
 
-    completedLabel(ac: AcRow): string {
-      return this._acsModule().completedLabel(ac);
-    },
+    completedLabel: acsShim("completedLabel"),
 
     // ----------------------------------------------------------------- comments
     commentForm: { kind: "progress" as CommentKind, body: "" },
@@ -3559,39 +3160,21 @@ export function ravnApp() {
 
     /** [moved → modules/comments.ts] Delegation shims — comments: the bodies
      *  moved verbatim (only `this.` became deps accessors). */
-    restoreCommentDraftForTask(id: string): void {
-      this._commentsModule().restoreCommentDraftForTask(id);
-    },
+    restoreCommentDraftForTask: commentsShim("restoreCommentDraftForTask"),
 
-    saveCommentDraft(): void {
-      this._commentsModule().saveCommentDraft();
-    },
+    saveCommentDraft: commentsShim("saveCommentDraft"),
 
-    hasMoreOlderComments(): boolean {
-      return this._commentsModule().hasMoreOlderComments();
-    },
+    hasMoreOlderComments: commentsShim("hasMoreOlderComments"),
 
-    olderCommentsRemaining(): number {
-      return this._commentsModule().olderCommentsRemaining();
-    },
+    olderCommentsRemaining: commentsShim("olderCommentsRemaining"),
 
-    async initComments(id: string): Promise<void> {
-      return await this._commentsModule().initComments(id);
-    },
+    initComments: commentsShim("initComments"),
 
-    mergeComments(incoming: CommentRow[]): void {
-      this._commentsModule().mergeComments(incoming);
-    },
+    mergeComments: commentsShim("mergeComments"),
 
-    async loadOlderComments(): Promise<void> {
-      return await this._commentsModule().loadOlderComments();
-    },
+    loadOlderComments: commentsShim("loadOlderComments"),
 
-    /** Append a typed comment (no task version bump). Behavior owned by
-     *  modules/comments.ts. */
-    async postComment(): Promise<void> {
-      return await this._commentsModule().postComment();
-    },
+    postComment: commentsShim("postComment"),
 
     // ---------------------------------------------------------------- artifacts
     artifactForm: { open: false, kind: "url" as ArtifactKind, ref: "", summary: "", file: null as File | null },
@@ -3606,71 +3189,39 @@ export function ravnApp() {
     artifactTextLoading: {} as Record<string, boolean>,
     artifactTextError: {} as Record<string, string>,
 
-    onArtifactFileSelected(event: Event): void {
-      this._artifactsModule().onArtifactFileSelected(event);
-    },
+    onArtifactFileSelected: artifactsShim("onArtifactFileSelected"),
 
     artifactDragOver: false,
 
-    async uploadFileArtifact(file: File, summary?: string, kind?: ArtifactKind): Promise<ArtifactRow | null> {
-      return await this._artifactsModule().uploadFileArtifact(file, summary, kind);
-    },
+    uploadFileArtifact: artifactsShim("uploadFileArtifact"),
 
-    async handleArtifactDrop(e: DragEvent): Promise<void> {
-      return await this._artifactsModule().handleArtifactDrop(e);
-    },
+    handleArtifactDrop: artifactsShim("handleArtifactDrop"),
 
-    async handlePaste(e: ClipboardEvent): Promise<void> {
-      return await this._artifactsModule().handlePaste(e);
-    },
+    handlePaste: artifactsShim("handlePaste"),
 
-    resetArtifactForm(): void {
-      this._artifactsModule().resetArtifactForm();
-    },
+    resetArtifactForm: artifactsShim("resetArtifactForm"),
 
-    async attachArtifact(): Promise<void> {
-      return await this._artifactsModule().attachArtifact();
-    },
+    attachArtifact: artifactsShim("attachArtifact"),
 
-    openImagePreview(src: string, alt: string): void {
-      this._artifactsModule().openImagePreview(src, alt);
-    },
+    openImagePreview: artifactsShim("openImagePreview"),
 
-    closeImagePreview(): void {
-      this._artifactsModule().closeImagePreview();
-    },
+    closeImagePreview: artifactsShim("closeImagePreview"),
 
-    isStoredArtifact(ref: string | null | undefined): boolean {
-      return this._artifactsModule().isStoredArtifact(ref);
-    },
+    isStoredArtifact: artifactsShim("isStoredArtifact"),
 
-    isStoredImage(a: { kind: string; ref: string; summary?: string }): boolean {
-      return this._artifactsModule().isStoredImage(a);
-    },
+    isStoredImage: artifactsShim("isStoredImage"),
 
-    isStoredVideo(a: { kind: string; ref: string; summary?: string }): boolean {
-      return this._artifactsModule().isStoredVideo(a);
-    },
+    isStoredVideo: artifactsShim("isStoredVideo"),
 
-    isStoredAudio(a: { kind: string; ref: string; summary?: string }): boolean {
-      return this._artifactsModule().isStoredAudio(a);
-    },
+    isStoredAudio: artifactsShim("isStoredAudio"),
 
-    isStoredNonImage(a: { kind: string; ref: string; summary?: string }): boolean {
-      return this._artifactsModule().isStoredNonImage(a);
-    },
+    isStoredNonImage: artifactsShim("isStoredNonImage"),
 
-    isStoredText(a: { kind: string; ref: string; summary?: string }): boolean {
-      return this._artifactsModule().isStoredText(a);
-    },
+    isStoredText: artifactsShim("isStoredText"),
 
-    async toggleArtifactPreview(a: { id: string; ref: string }): Promise<void> {
-      return await this._artifactsModule().toggleArtifactPreview(a);
-    },
+    toggleArtifactPreview: artifactsShim("toggleArtifactPreview"),
 
-    async deleteArtifact(artifactId: string): Promise<void> {
-      return await this._artifactsModule().deleteArtifact(artifactId);
-    },
+    deleteArtifact: artifactsShim("deleteArtifact"),
 
     // ---------------------------------------------------------------- claims
     // (state + handlers live in modules/claims.ts — Phase 2 batch C)
@@ -3678,37 +3229,23 @@ export function ravnApp() {
     nowTick: Date.now(),
     _tickerId: null as ReturnType<typeof setInterval> | null,
 
-    /** Live-ticking MM:SS countdown until lease expiry for the claim capsule. */
-    claimCountdown(t?: Pick<TaskSummary, "claim_expires_at"> | null): string {
-      return this._claimsModule().claimCountdown(t);
-    },
+    claimCountdown: claimsShim("claimCountdown"),
 
-    /** Whether a task's claim lease has EXPIRED. Reads `nowTick` (the same
-     *  value claimCountdown() uses) so Alpine tracks it: the muted "expired"
-     *  styling flips live the moment a lease crosses expiry, without any poll. */
-    claimExpired(t: Pick<TaskSummary, "claimed_by" | "claim_expires_at">): boolean {
-      return this._claimsModule().claimExpired(t);
-    },
+    claimExpired: claimsShim("claimExpired"),
 
-    async claimCurrentTask(): Promise<void> {
-      return await this._claimsModule().claimCurrentTask();
-    },
+    claimCurrentTask: claimsShim("claimCurrentTask"),
 
     claimTask(): Promise<void> {
       return this.claimCurrentTask();
     },
 
-    async releaseCurrentTask(): Promise<void> {
-      return await this._claimsModule().releaseCurrentTask();
-    },
+    releaseCurrentTask: claimsShim("releaseCurrentTask"),
 
     releaseTask(): Promise<void> {
       return this.releaseCurrentTask();
     },
 
-    async heartbeatCurrentTask(): Promise<void> {
-      return await this._claimsModule().heartbeatCurrentTask();
-    },
+    heartbeatCurrentTask: claimsShim("heartbeatCurrentTask"),
 
     heartbeatTask(): Promise<void> {
       return this.heartbeatCurrentTask();
@@ -3724,51 +3261,27 @@ export function ravnApp() {
       activeIndex: -1,
     },
 
-    /** Add-relation combobox + RelationRow → RelationView shaping owned by
-     *  modules/relations.ts (Phase 2 batch D); `relationForm` stays root. */
-    selectRelationTarget(t: TaskSummary): void {
-      this._relationsModule().selectRelationTarget(t);
-    },
+    selectRelationTarget: relationsShim("selectRelationTarget"),
 
-    onRelationComboboxKeyDown(dir: "up" | "down"): void {
-      this._relationsModule().onRelationComboboxKeyDown(dir);
-    },
+    onRelationComboboxKeyDown: relationsShim("onRelationComboboxKeyDown"),
 
-    onRelationComboboxEnter(): void {
-      this._relationsModule().onRelationComboboxEnter();
-    },
+    onRelationComboboxEnter: relationsShim("onRelationComboboxEnter"),
 
-    filteredRelationTasks(): TaskSummary[] {
-      return this._relationsModule().filteredRelationTasks();
-    },
+    filteredRelationTasks: relationsShim("filteredRelationTasks"),
 
-    availableRelationTasks(): TaskSummary[] {
-      return this._relationsModule().availableRelationTasks();
-    },
+    availableRelationTasks: relationsShim("availableRelationTasks"),
 
-    relationRows(): RelationView[] {
-      return this._relationsModule().relationRows();
-    },
+    relationRows: relationsShim("relationRows"),
 
-    detailSubtaskTotal(): number {
-      return this._relationsModule().detailSubtaskTotal();
-    },
+    detailSubtaskTotal: relationsShim("detailSubtaskTotal"),
 
-    detailSubtaskDone(): number {
-      return this._relationsModule().detailSubtaskDone();
-    },
+    detailSubtaskDone: relationsShim("detailSubtaskDone"),
 
-    detailSubtaskPercent(): number {
-      return this._relationsModule().detailSubtaskPercent();
-    },
+    detailSubtaskPercent: relationsShim("detailSubtaskPercent"),
 
-    async addRelation(): Promise<void> {
-      return await this._relationsModule().addRelation();
-    },
+    addRelation: relationsShim("addRelation"),
 
-    async removeRelation(r: RelationRow): Promise<void> {
-      return await this._relationsModule().removeRelation(r);
-    },
+    removeRelation: relationsShim("removeRelation"),
 
     taskTitle(id: string): string {
       const b = this.board;
@@ -4088,31 +3601,10 @@ export function ravnApp() {
       return this._bootstrap;
     },
 
-    /** Boot entry point — behavior owned by modules/bootstrap.ts (Phase 2
-     *  bootstrap hatch). Memoized there: Alpine's double init() invocation
-     *  returns the FIRST boot's promise on the second call. */
-    init(): Promise<void> {
-      return this._bootstrapModule().init();
-    },
+    init: bootstrapShim("init"),
 
-    /** Success-path boot continuation, shared by init() and retryBoot() —
-     *  behavior owned by modules/bootstrap.ts (Phase 2 bootstrap hatch). */
-    continueBoot(
-      deepLinkedTaskId: string | null,
-      deepLinkedDashboardProjectId: string | null = null,
-      deepLinkedProjectsOverview = false,
-    ): Promise<void> {
-      return this._bootstrapModule().continueBoot(
-        deepLinkedTaskId,
-        deepLinkedDashboardProjectId,
-        deepLinkedProjectsOverview,
-      );
-    },
+    continueBoot: bootstrapShim("continueBoot"),
 
-    /** Retry button on the boot-error screen — behavior owned by modules/
-     *  bootstrap.ts (Phase 2 bootstrap hatch). */
-    retryBoot(): Promise<void> {
-      return this._bootstrapModule().retryBoot();
-    },
+    retryBoot: bootstrapShim("retryBoot"),
   };
 }
